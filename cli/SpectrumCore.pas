@@ -1,0 +1,330 @@
+program SpectrumCore;
+{
+  SpectrumCore — offline spectrogram CLI
+
+  Usage:
+    SpectrumCore.exe --input audio.wav [options]
+
+  See cli/spec/cli-contract.md for full option reference.
+}
+
+{$mode objfpc}{$H+}
+{$apptype console}
+
+uses
+  SysUtils, Math,
+  SpectrumCoreWavReader,
+  SpectrumCoreStft;
+
+{ ---- Argument parsing ---- }
+
+type
+  TCliArgs = record
+    InputPath: string;
+    WindowSize: Integer;
+    HopSize:    Integer;
+    ChannelIdx: Integer;
+    DbFloor:    Single;
+    DbCeil:     Single;
+    ScaleDb:    Boolean;   { true = dB+normalize; false = linear }
+    FormatJsonl: Boolean;  { currently only jsonl }
+  end;
+
+const
+  DEFAULT_WINDOW = 2048;
+  DEFAULT_DB_FLOOR = -120.0;
+  DEFAULT_DB_CEIL  =    0.0;
+
+procedure PrintUsage;
+begin
+  WriteLn('Usage: SpectrumCore.exe --input <file.wav> [options]');
+  WriteLn('');
+  WriteLn('Options:');
+  WriteLn('  --window  <n>       FFT window size (power of 2; default: 2048)');
+  WriteLn('  --hop     <n>       Hop size in samples (default: window/4)');
+  WriteLn('  --channel <n>       Channel index, 0-based (default: 0)');
+  WriteLn('  --scale   <s>       Magnitude scale: db | linear  (default: db)');
+  WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
+  WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
+  WriteLn('  --format  <fmt>     Output format: jsonl  (default: jsonl)');
+  WriteLn('');
+  WriteLn('Output (stdout, JSON-lines):');
+  WriteLn('  Line 1: {"type":"header",...}');
+  WriteLn('  Lines:  {"type":"frame","frameIndex":N,"timeS":T,"bins":[...]}');
+  WriteLn('  Last:   {"type":"footer","frameCount":N,"durationS":T}');
+end;
+
+function ParseArgs(out AArgs: TCliArgs): Integer;
+var
+  i:    Integer;
+  s:    string;
+  Code: Integer;
+  IntV: Integer;
+  FltV: Single;
+begin
+  Result := 0;
+  FillChar(AArgs, SizeOf(AArgs), 0);
+  AArgs.WindowSize := DEFAULT_WINDOW;
+  AArgs.HopSize    := -1;   { -1 = use window/4 }
+  AArgs.ChannelIdx := 0;
+  AArgs.DbFloor    := DEFAULT_DB_FLOOR;
+  AArgs.DbCeil     := DEFAULT_DB_CEIL;
+  AArgs.ScaleDb    := True;
+  AArgs.FormatJsonl:= True;
+
+  i := 1;
+  while i <= ParamCount do
+  begin
+    s := ParamStr(i);
+    if (s = '--help') or (s = '-h') then
+    begin
+      PrintUsage;
+      Halt(0);
+    end
+    else if s = '--input' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --input requires a value'); Result := 1; Exit; end;
+      AArgs.InputPath := ParamStr(i);
+    end
+    else if s = '--window' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --window requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), IntV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --window must be an integer'); Result := 1; Exit; end;
+      AArgs.WindowSize := IntV;
+    end
+    else if s = '--hop' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --hop requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), IntV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --hop must be an integer'); Result := 1; Exit; end;
+      AArgs.HopSize := IntV;
+    end
+    else if s = '--channel' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --channel requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), IntV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --channel must be an integer'); Result := 1; Exit; end;
+      AArgs.ChannelIdx := IntV;
+    end
+    else if s = '--scale' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --scale requires a value'); Result := 1; Exit; end;
+      s := LowerCase(ParamStr(i));
+      if s = 'db' then
+        AArgs.ScaleDb := True
+      else if s = 'linear' then
+        AArgs.ScaleDb := False
+      else begin WriteLn(StdErr, 'ERROR: --scale must be db or linear'); Result := 1; Exit; end;
+    end
+    else if s = '--db-floor' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --db-floor requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --db-floor must be a number'); Result := 1; Exit; end;
+      AArgs.DbFloor := FltV;
+    end
+    else if s = '--db-ceil' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --db-ceil requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --db-ceil must be a number'); Result := 1; Exit; end;
+      AArgs.DbCeil := FltV;
+    end
+    else if s = '--format' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --format requires a value'); Result := 1; Exit; end;
+      if LowerCase(ParamStr(i)) <> 'jsonl' then
+      begin
+        WriteLn(StdErr, 'ERROR: only --format jsonl is supported');
+        Result := 1; Exit;
+      end;
+    end
+    else
+    begin
+      WriteLn(StdErr, 'ERROR: unknown option: ', s);
+      Result := 1;
+      Exit;
+    end;
+    Inc(i);
+  end;
+
+  if AArgs.InputPath = '' then
+  begin
+    WriteLn(StdErr, 'ERROR: --input is required');
+    PrintUsage;
+    Result := 1;
+  end;
+end;
+
+{ ---- JSON-lines output ---- }
+
+procedure WriteJsonFloat(const V: Single); forward;
+
+procedure WriteJsonFloatArray(AData: PSingle; ACount: Integer);
+var
+  i: Integer;
+begin
+  Write('[');
+  for i := 0 to ACount - 1 do
+  begin
+    if i > 0 then Write(',');
+    WriteJsonFloat(AData[i]);
+  end;
+  Write(']');
+end;
+
+procedure WriteJsonFloat(const V: Single);
+var
+  S: string;
+begin
+  if IsNan(V) or IsInfinite(V) then
+    Write('0')
+  else
+  begin
+    Str(V:0:6, S);
+    Write(S);
+  end;
+end;
+
+procedure WriteHeader(const AInfo: TWavInfo; const AArgs: TCliArgs;
+  ABinCount: Integer);
+begin
+  Write('{"type":"header"');
+  Write(',"sampleRate":',  AInfo.SampleRate);
+  Write(',"windowSize":',  AArgs.WindowSize);
+  Write(',"hopSize":',     AArgs.HopSize);
+  Write(',"binCount":',    ABinCount);
+  Write(',"channels":',    AInfo.Channels);
+  Write(',"channelIdx":',  AArgs.ChannelIdx);
+  Write(',"inputFile":"',  StringReplace(AArgs.InputPath, '\', '\\', [rfReplaceAll]),  '"');
+  Write(',"scale":"');
+  if AArgs.ScaleDb then Write('db') else Write('linear');
+  Write('"');
+  WriteLn('}');
+end;
+
+procedure WriteFrame(AFrameIdx: Integer; ATimeS: Single;
+  AData: PSingle; ABinCount: Integer);
+begin
+  Write('{"type":"frame"');
+  Write(',"frameIndex":', AFrameIdx);
+  Write(',"timeS":');     WriteJsonFloat(ATimeS);
+  Write(',"bins":');      WriteJsonFloatArray(AData, ABinCount);
+  WriteLn('}');
+end;
+
+procedure WriteFooter(AFrameCount: Integer; ADurationS: Single);
+begin
+  Write('{"type":"footer"');
+  Write(',"frameCount":', AFrameCount);
+  Write(',"durationS":'); WriteJsonFloat(ADurationS);
+  WriteLn('}');
+end;
+
+{ ---- Main ---- }
+
+var
+  Args:        TCliArgs;
+  WavInfo:     TWavInfo;
+  Samples:     PSingle;
+  SampleCount: Int64;
+  Params:      TStftParams;
+  Stft:        TStftResult;
+  FrameIdx:    Integer;
+  FramePtr:    PSingle;
+begin
+  ExitCode := 0;
+
+  if ParseArgs(Args) <> 0 then
+    Halt(1);
+
+  { Validate window size }
+  if (Args.WindowSize < 4) or ((Args.WindowSize and (Args.WindowSize - 1)) <> 0) then
+  begin
+    WriteLn(StdErr, 'ERROR: --window must be a power of 2 (e.g. 256, 512, 1024, 2048, 4096)');
+    Halt(1);
+  end;
+  if Args.HopSize < 0 then
+    Args.HopSize := Args.WindowSize div 4;
+  if Args.HopSize = 0 then Args.HopSize := 1;
+  if Args.HopSize > Args.WindowSize then
+  begin
+    WriteLn(StdErr, 'ERROR: --hop must be <= --window');
+    Halt(1);
+  end;
+
+  { Load audio }
+  if not FileExists(Args.InputPath) then
+  begin
+    WriteLn(StdErr, 'ERROR: input file not found: ', Args.InputPath);
+    Halt(2);
+  end;
+
+  try
+    Samples := WavLoadChannel(Args.InputPath, Args.ChannelIdx, WavInfo, SampleCount);
+  except
+    on E: EWavError do
+    begin
+      WriteLn(StdErr, 'ERROR: ', E.Message);
+      Halt(3);
+    end;
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'ERROR: ', E.Message);
+      Halt(4);
+    end;
+  end;
+
+  if Samples = nil then
+  begin
+    WriteLn(StdErr, 'ERROR: failed to read samples from: ', Args.InputPath);
+    Halt(4);
+  end;
+
+  try
+    { Validate we have enough samples for at least one frame }
+    if SampleCount < Args.WindowSize then
+    begin
+      WriteLn(StdErr, 'ERROR: audio too short — need at least ', Args.WindowSize,
+        ' samples, got ', SampleCount);
+      Halt(4);
+    end;
+
+    { Compute STFT }
+    Params.WindowSize := Args.WindowSize;
+    Params.HopSize    := Args.HopSize;
+    Params.SampleRate := WavInfo.SampleRate;
+
+    Stft := StftCompute(Samples, SampleCount, Params);
+
+    { Normalize to dB if requested }
+    if Args.ScaleDb then
+      StftNormalizeDb(Stft, Args.DbFloor, Args.DbCeil);
+
+    { Write JSON-lines output }
+    WriteHeader(WavInfo, Args, Stft.SpectrumSize);
+
+    for FrameIdx := 0 to Stft.FrameCount - 1 do
+    begin
+      FramePtr := Stft.Data + Int64(FrameIdx) * Stft.SpectrumSize;
+      WriteFrame(FrameIdx, Stft.Frames[FrameIdx].TimeS, FramePtr, Stft.SpectrumSize);
+    end;
+
+    WriteFooter(Stft.FrameCount,
+      SampleCount / WavInfo.SampleRate);
+
+    StftFreeResult(Stft);
+
+  finally
+    FreeMem(Samples);
+  end;
+end.

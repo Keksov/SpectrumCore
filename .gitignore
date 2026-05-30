@@ -1,0 +1,8 @@
+*.exe
+*.ppu
+*.o
+*.a
+*.or
+build/x64/dcu/
+build/x64/*.exe
+build/x64/*.wav

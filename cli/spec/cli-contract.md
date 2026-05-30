@@ -1,0 +1,56 @@
+# CLI Contract — SpectrumCore
+
+## Invocation
+
+```
+SpectrumCore.exe [options]
+```
+
+## Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--input <path>` | string | required | Input audio file (WAV PCM 16/32-bit) |
+| `--window <n>` | integer | 2048 | FFT window size (must be power of 2; range: 256–16384) |
+| `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |
+| `--channel <n>` | integer | 0 | Channel index (0 = first) |
+| `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
+| `--scale <s>` | enum | db | Magnitude scale: `linear`, `db` |
+| `--db-floor <n>` | float | -120.0 | dB floor for normalization |
+| `--db-ceil <n>` | float | 0.0 | dB ceiling for normalization |
+
+## Output (jsonl)
+
+One UTF-8 JSON line per time frame, written to stdout.
+
+### Header line (first)
+
+```json
+{"type":"header","sampleRate":44100,"windowSize":2048,"hopSize":512,"binCount":1025,"channels":1,"inputFile":"audio.wav"}
+```
+
+### Frame lines
+
+```json
+{"type":"frame","frameIndex":0,"timeS":0.0,"bins":[...]}
+```
+
+`bins` is an array of `binCount` floats.  
+With `--scale db`: values are dB, clipped to `[db-floor, db-ceil]`, then normalized to `[0.0, 1.0]`.  
+With `--scale linear`: raw magnitude values (not normalized).
+
+### Footer line (last)
+
+```json
+{"type":"footer","frameCount":1234,"durationS":14.02}
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Bad arguments |
+| 2 | Input file not found or unreadable |
+| 3 | Unsupported audio format |
+| 4 | Internal error |
