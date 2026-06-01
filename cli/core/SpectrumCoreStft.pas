@@ -13,7 +13,7 @@ unit SpectrumCoreStft;
 interface
 
 uses
-  SysUtils, Math, SpectrumCoreFft;
+  SysUtils, Math, SpectrumCoreFft, SpectrumCoreAnalysisConfig;
 
 type
   { One computed STFT frame }
@@ -40,6 +40,7 @@ type
     WindowSize: Integer;    { power of 2; default 2048 }
     HopSize:    Integer;    { in samples; default WindowSize/4 }
     SampleRate: LongWord;   { Hz, for TimeS computation }
+    WindowFunc: TAnalysisWindowFunc;
   end;
 
 { Run STFT over ASampleCount mono samples in ASamples.
@@ -120,10 +121,9 @@ begin
     Result.Data         := GetMem(Int64(FrameCount) * SpecSz * SizeOf(Single));
     SetLength(Result.Frames, FrameCount);
 
-    { Hann window coefficients }
+    { Configured analysis window coefficients }
     SetLength(Window, AParams.WindowSize);
-    for i := 0 to AParams.WindowSize - 1 do
-      Window[i] := 0.5 - 0.5 * Cos(2.0 * Pi * i / AParams.WindowSize);
+    BuildAnalysisWindowLut(AParams.WindowFunc, AParams.WindowSize, Window);
 
     SetLength(WinBuf, AParams.WindowSize);
     SetLength(RealOut, SpecSz);

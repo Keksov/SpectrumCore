@@ -13,6 +13,7 @@ program SpectrumCore;
 
 uses
   SysUtils, Math,
+  SpectrumCoreAnalysisConfig,
   SpectrumCoreWavReader,
   SpectrumCoreStft;
 
@@ -303,6 +304,7 @@ begin
     Params.WindowSize := Args.WindowSize;
     Params.HopSize    := Args.HopSize;
     Params.SampleRate := WavInfo.SampleRate;
+    Params.WindowFunc := awfHann;
 
     Stft := StftCompute(Samples, SampleCount, Params);
 
