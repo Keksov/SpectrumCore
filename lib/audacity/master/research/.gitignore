@@ -1,0 +1,9 @@
+tmp/
+audacity/audacity-session-*.log
+audacity/*/capture-session.log
+audacity/*/audacity-window-*.png
+ffmpeg/*/showspectrum-fullframe-*.bmp
+ffmpeg/*/showspectrum-fullframe-*.png
+ffmpeg/*/showspectrum-fullframe-*.log
+ffmpeg/*/showspectrumpic-*.log
+comparison/*/session-transcript.jsonl

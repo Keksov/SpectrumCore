@@ -1,0 +1,18 @@
+diff --git a/framework/ui/internal/platform/windows/winwindowscontroller.cpp b/framework/ui/internal/platform/windows/winwindowscontroller.cpp
+index 131b6aecd..7c3969513 100644
+--- a/framework/ui/internal/platform/windows/winwindowscontroller.cpp
++++ b/framework/ui/internal/platform/windows/winwindowscontroller.cpp
+@@ -30,6 +30,13 @@
+ #include <windowsx.h>
+ #include <dwmapi.h>
+ 
++// In Unity builds this translation unit is compiled before Qt MOC sources.
++// Windows headers define ERROR as a macro (0), which breaks enum entries like
++// IconCode::ERROR in generated moc files. Undefine it to avoid token pollution.
++#ifdef ERROR
++#undef ERROR
++#endif
++
+ #include <QScreen>
+ #include <QQuickWindow>
+ 

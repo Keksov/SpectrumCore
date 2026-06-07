@@ -77,7 +77,15 @@ end;
 
 procedure InitViewportCache(out ACache: TViewportCache);
 begin
-  FillChar(ACache, SizeOf(ACache), 0);
+  ACache.Len := 0;
+  ACache.BinCount := 0;
+  ACache.SamplesPerPixel := 0.0;
+  ACache.StartTimeSec := 0.0;
+  ACache.WindowSize := 0;
+  ACache.FrequencyGain := 0.0;
+  ACache.DataMode := admMagnitude;
+  ACache.FrequencyScale := afsLinear;
+  ACache.DirtyToken := 0;
   SetLength(ACache.Values, 0);
   SetLength(ACache.Where, 0);
 end;

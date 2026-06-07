@@ -15,11 +15,113 @@ uses
   fpjson, jsonparser,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreFftwAnalysis,
-  SpectrumCoreFftw3f;
+  SpectrumCoreWavReader,
+  SpectrumCoreFftw3f,
+  SpectrumCoreViewportCache,
+  SpectrumCoreBackendCaps,
+  SpectrumCoreAvtxBridge,
+  SpectrumCoreFftwBackend,
+  SpectrumCoreAvtxBackend,
+  SpectrumCoreTransformKernel,
+  SpectrumCoreAuxTransformRequests;
 
 var
   Current: TFftwAnalysis = nil;
+  AuxKernel: TTransformKernel = nil;
   JsonFs: TFormatSettings;
+  TileCache: TViewportCache;
+  TileCacheAnalysisToken: Integer = 0;
+  TileCacheRangeStartHz: Double = 0.0;
+  TileCacheRangeStopHz: Double = 0.0;
+
+type
+  TMdctPreviewItem = record
+    FrameIndex: Integer;
+    FrameTimeSec: Double;
+    SampleStart: Int64;
+    SourceLength: Integer;
+    ForwardResult: TAuxTransformResult;
+    PreviewResult: TAuxTransformResult;
+    EditedCoefficients: TAvtxFloatBuffer;
+    PeakAbs: Double;
+    Rms: Double;
+  end;
+
+procedure ResetTileCacheState;
+begin
+  InitViewportCache(TileCache);
+  TileCacheRangeStartHz := 0.0;
+  TileCacheRangeStopHz := 0.0;
+end;
+
+procedure ResetAuxKernelState;
+begin
+  if AuxKernel <> nil then
+    FreeAndNil(AuxKernel);
+end;
+
+function EnsureAuxKernel: TTransformKernel;
+begin
+  if AuxKernel = nil then
+    AuxKernel := TTransformKernel.Create(TStaticFftwBackend.Create,
+      TAvtxAuxBackend.Create);
+  Result := AuxKernel;
+end;
+
+function TileViewportStartTimeSec(AAnalysis: TFftwAnalysis;
+  AFrameStart: Integer): Double;
+begin
+  Result := (Int64(AFrameStart) * AAnalysis.HopSize) / AAnalysis.SampleRate;
+end;
+
+procedure BuildTileFrequencyMap(const AConfig: TSpectrumAnalysisConfig;
+  ARangeStartHz, ARangeStopHz: Double; ADisplayBinCount: Integer;
+  out AFrequencies: array of Double);
+var
+  BinIdx: Integer;
+begin
+  for BinIdx := 0 to ADisplayBinCount - 1 do
+    AFrequencies[BinIdx] := ProjectedFrequencyHz(AConfig, ARangeStartHz,
+      ARangeStopHz, BinIdx, ADisplayBinCount);
+end;
+
+procedure ComputeTileValues(AAnalysis: TFftwAnalysis; AFrameStart,
+  AFrameCount, ADisplayBinCount, AReuseBegin, AReuseEnd, AOldX0: Integer;
+  const AFrequencies: array of Double; const AOldValues: array of Single;
+  out AValues: array of Single);
+var
+  FrameIdx: Integer;
+  BinIdx: Integer;
+  RowOffset: Integer;
+  SourceRowOffset: Integer;
+begin
+  for FrameIdx := 0 to AFrameCount - 1 do
+  begin
+    RowOffset := FrameIdx * ADisplayBinCount;
+    if (FrameIdx >= AReuseBegin) and (FrameIdx < AReuseEnd) then
+    begin
+      SourceRowOffset := (FrameIdx + AOldX0) * ADisplayBinCount;
+      Move(AOldValues[SourceRowOffset], AValues[RowOffset],
+        ADisplayBinCount * SizeOf(Single));
+      Continue;
+    end;
+
+    for BinIdx := 0 to ADisplayBinCount - 1 do
+      AValues[RowOffset + BinIdx] := AAnalysis.InterpolatedDataValueAtFrequency(
+        AFrameStart + FrameIdx, AFrequencies[BinIdx]);
+  end;
+end;
+
+function CanReuseTileCache(const ASignature: TViewportCacheSignature;
+  AFrameCount, ADisplayBinCount: Integer; ARangeStartHz,
+  ARangeStopHz: Double): Boolean;
+begin
+  Result := (TileCache.Len = AFrameCount) and
+    (TileCache.BinCount = ADisplayBinCount) and
+    SameValue(TileCacheRangeStartHz, ARangeStartHz) and
+    SameValue(TileCacheRangeStopHz, ARangeStopHz) and
+    ViewportCacheMatches(TileCache, ASignature);
+end;
 
 function EscapeJson(const S: string): string;
 begin
@@ -37,12 +139,256 @@ begin
     Result := FloatToStrF(V, ffFixed, 18, 6, JsonFs);
 end;
 
+procedure WriteJsonFloatBuffer(const AData: TAvtxFloatBuffer;
+  ALogicalLength: Integer; AStrideBytes: PtrInt);
+var
+  Index: Integer;
+  StrideElems: Integer;
+begin
+  StrideElems := Max(1, AStrideBytes div SizeOf(Single));
+  Write('[');
+  for Index := 0 to ALogicalLength - 1 do
+  begin
+    if Index > 0 then
+      Write(',');
+    Write(JsonFloat(AData[Index * StrideElems]));
+  end;
+  Write(']');
+end;
+
+procedure WriteBridgeFlags(AFlags: TAvtxBridgeFlags);
+var
+  NeedSeparator: Boolean;
+begin
+  NeedSeparator := False;
+  Write('[');
+  if (AFlags and AVTX_BRIDGE_FLAG_UNALIGNED) <> 0 then
+  begin
+    Write('"unaligned"');
+    NeedSeparator := True;
+  end;
+  if (AFlags and AVTX_BRIDGE_FLAG_FULL_IMDCT) <> 0 then
+  begin
+    if NeedSeparator then
+      Write(',');
+    Write('"full-output"');
+  end;
+  Write(']');
+end;
+
 procedure WriteError(const ACmd, AMessage: string);
 begin
   Write('{"ok":false');
   if ACmd <> '' then
     Write(',"cmd":"', EscapeJson(ACmd), '"');
   Write(',"error":"', EscapeJson(AMessage), '"}');
+  WriteLn;
+  Flush(Output);
+end;
+
+procedure WriteAuxTransformResponse(const ARoute: TTransformRoute;
+  const AResult: TAuxTransformResult);
+begin
+  Write('{"ok":true,"cmd":"aux-transform"');
+  Write(',"operation":"', KernelOperationName(AResult.Operation), '"');
+  Write(',"backend":"', EscapeJson(ARoute.BackendName), '"');
+  Write(',"role":"', EscapeJson(BackendRoleName(ARoute.Role)), '"');
+  Write(',"bridgeVersion":"', EscapeJson(AvtxBridgeVersion), '"');
+  Write(',"apiLevel":', AvtxBridgeApiLevel);
+  Write(',"binding":"');
+  if AVTX_BRIDGE_AVAILABLE then
+    Write('native-static')
+  else
+    Write('unavailable');
+  Write('"');
+  Write(',"logicalOutputLength":', AResult.LogicalOutputLength);
+  Write(',"outputStrideBytes":', AResult.OutputStrideBytes);
+  Write(',"effectiveFlags":');
+  WriteBridgeFlags(AResult.EffectiveBridgeFlags);
+  Write(',"output":');
+  WriteJsonFloatBuffer(AResult.Output, AResult.LogicalOutputLength,
+    AResult.OutputStrideBytes);
+  Write('}');
+  WriteLn;
+  Flush(Output);
+end;
+
+function DenseFloatBufferCopy(const AData: TAvtxFloatBuffer;
+  ALogicalLength: Integer; AStrideBytes: PtrInt): TAvtxFloatBuffer;
+var
+  Index: Integer;
+  StrideElems: Integer;
+begin
+  StrideElems := Max(1, AStrideBytes div SizeOf(Single));
+  SetLength(Result, ALogicalLength);
+  for Index := 0 to ALogicalLength - 1 do
+    Result[Index] := AData[Index * StrideElems];
+end;
+
+function BufferPeakAbs(const AData: TAvtxFloatBuffer; ALogicalLength: Integer;
+  AStrideBytes: PtrInt): Double;
+var
+  Index: Integer;
+  SampleValue: Double;
+  StrideElems: Integer;
+begin
+  Result := 0.0;
+  StrideElems := Max(1, AStrideBytes div SizeOf(Single));
+  for Index := 0 to ALogicalLength - 1 do
+  begin
+    SampleValue := Abs(AData[Index * StrideElems]);
+    if SampleValue > Result then
+      Result := SampleValue;
+  end;
+end;
+
+function BufferRms(const AData: TAvtxFloatBuffer; ALogicalLength: Integer;
+  AStrideBytes: PtrInt): Double;
+var
+  Index: Integer;
+  SampleValue: Double;
+  SumSquares: Double;
+  StrideElems: Integer;
+begin
+  if ALogicalLength <= 0 then
+    Exit(0.0);
+
+  SumSquares := 0.0;
+  StrideElems := Max(1, AStrideBytes div SizeOf(Single));
+  for Index := 0 to ALogicalLength - 1 do
+  begin
+    SampleValue := AData[Index * StrideElems];
+    SumSquares := SumSquares + (SampleValue * SampleValue);
+  end;
+  Result := Sqrt(SumSquares / ALogicalLength);
+end;
+
+procedure WriteMdctEditPreviewResponse(const ARoute: TTransformRoute;
+  const AForwardResult, APreviewResult: TAuxTransformResult;
+  const AEditedCoefficients: TAvtxFloatBuffer; AGain: Double;
+  AMuteStart, AMuteCount, ASourceLength: Integer; const ASourceMode,
+  AAnalysisId: string; AFrameIndex: Integer; AFrameTimeSec: Double;
+  ASampleStart: Int64);
+begin
+  Write('{"ok":true,"cmd":"mdct-edit-preview"');
+  Write(',"sourceMode":"', EscapeJson(ASourceMode), '"');
+  if AAnalysisId <> '' then
+  begin
+    Write(',"analysisId":"', EscapeJson(AAnalysisId), '"');
+    Write(',"frameIndex":', AFrameIndex);
+    Write(',"frameTimeSec":', JsonFloat(AFrameTimeSec));
+    Write(',"sampleStart":', ASampleStart);
+  end;
+  Write(',"backend":"', EscapeJson(ARoute.BackendName), '"');
+  Write(',"role":"', EscapeJson(BackendRoleName(ARoute.Role)), '"');
+  Write(',"bridgeVersion":"', EscapeJson(AvtxBridgeVersion), '"');
+  Write(',"apiLevel":', AvtxBridgeApiLevel);
+  Write(',"binding":"');
+  if AVTX_BRIDGE_AVAILABLE then
+    Write('native-static')
+  else
+    Write('unavailable');
+  Write('"');
+  Write(',"sourceLength":', ASourceLength);
+  Write(',"logicalCoeffCount":', AForwardResult.LogicalOutputLength);
+  Write(',"previewLength":', APreviewResult.LogicalOutputLength);
+  Write(',"gain":', JsonFloat(AGain));
+  Write(',"muteStart":', AMuteStart);
+  Write(',"muteCount":', AMuteCount);
+  Write(',"coefficients":');
+  WriteJsonFloatBuffer(AForwardResult.Output, AForwardResult.LogicalOutputLength,
+    AForwardResult.OutputStrideBytes);
+  Write(',"editedCoefficients":');
+  WriteJsonFloatBuffer(AEditedCoefficients, Length(AEditedCoefficients),
+    SizeOf(Single));
+  Write(',"previewSamples":');
+  WriteJsonFloatBuffer(APreviewResult.Output, APreviewResult.LogicalOutputLength,
+    APreviewResult.OutputStrideBytes);
+  Write(',"peakAbs":', JsonFloat(BufferPeakAbs(APreviewResult.Output,
+    APreviewResult.LogicalOutputLength, APreviewResult.OutputStrideBytes)));
+  Write(',"rms":', JsonFloat(BufferRms(APreviewResult.Output,
+    APreviewResult.LogicalOutputLength, APreviewResult.OutputStrideBytes)));
+  Write('}');
+  WriteLn;
+  Flush(Output);
+end;
+
+procedure WriteMdctPreviewItem(const AItem: TMdctPreviewItem);
+begin
+  Write('{"frameIndex":', AItem.FrameIndex);
+  Write(',"frameTimeSec":', JsonFloat(AItem.FrameTimeSec));
+  Write(',"sampleStart":', AItem.SampleStart);
+  Write(',"sourceLength":', AItem.SourceLength);
+  Write(',"logicalCoeffCount":', AItem.ForwardResult.LogicalOutputLength);
+  Write(',"previewLength":', AItem.PreviewResult.LogicalOutputLength);
+  Write(',"coefficients":');
+  WriteJsonFloatBuffer(AItem.ForwardResult.Output,
+    AItem.ForwardResult.LogicalOutputLength,
+    AItem.ForwardResult.OutputStrideBytes);
+  Write(',"editedCoefficients":');
+  WriteJsonFloatBuffer(AItem.EditedCoefficients, Length(AItem.EditedCoefficients),
+    SizeOf(Single));
+  Write(',"previewSamples":');
+  WriteJsonFloatBuffer(AItem.PreviewResult.Output,
+    AItem.PreviewResult.LogicalOutputLength,
+    AItem.PreviewResult.OutputStrideBytes);
+  Write(',"peakAbs":', JsonFloat(AItem.PeakAbs));
+  Write(',"rms":', JsonFloat(AItem.Rms));
+  Write('}');
+end;
+
+procedure WriteMdctEditPreviewRangeResponse(const ARoute: TTransformRoute;
+  const AAnalysisId: string; AFrameStart, AFrameEnd, AFrameStep,
+  ASampleCount: Integer; AGain: Double; AMuteStart, AMuteCount: Integer;
+  const AItems: array of TMdctPreviewItem);
+var
+  Index: Integer;
+  MaxPeakAbs: Double;
+  SumRms: Double;
+begin
+  MaxPeakAbs := 0.0;
+  SumRms := 0.0;
+  for Index := 0 to High(AItems) do
+  begin
+    if AItems[Index].PeakAbs > MaxPeakAbs then
+      MaxPeakAbs := AItems[Index].PeakAbs;
+    SumRms := SumRms + AItems[Index].Rms;
+  end;
+
+  Write('{"ok":true,"cmd":"mdct-edit-preview-range"');
+  Write(',"sourceMode":"analysis-range"');
+  Write(',"analysisId":"', EscapeJson(AAnalysisId), '"');
+  Write(',"frameStart":', AFrameStart);
+  Write(',"frameEnd":', AFrameEnd);
+  Write(',"frameStep":', AFrameStep);
+  Write(',"sampleCount":', ASampleCount);
+  Write(',"itemCount":', Length(AItems));
+  Write(',"backend":"', EscapeJson(ARoute.BackendName), '"');
+  Write(',"role":"', EscapeJson(BackendRoleName(ARoute.Role)), '"');
+  Write(',"bridgeVersion":"', EscapeJson(AvtxBridgeVersion), '"');
+  Write(',"apiLevel":', AvtxBridgeApiLevel);
+  Write(',"binding":"');
+  if AVTX_BRIDGE_AVAILABLE then
+    Write('native-static')
+  else
+    Write('unavailable');
+  Write('"');
+  Write(',"gain":', JsonFloat(AGain));
+  Write(',"muteStart":', AMuteStart);
+  Write(',"muteCount":', AMuteCount);
+  Write(',"maxPeakAbs":', JsonFloat(MaxPeakAbs));
+  if Length(AItems) > 0 then
+    Write(',"meanRms":', JsonFloat(SumRms / Length(AItems)))
+  else
+    Write(',"meanRms":0');
+  Write(',"items":[');
+  for Index := 0 to High(AItems) do
+  begin
+    if Index > 0 then
+      Write(',');
+    WriteMdctPreviewItem(AItems[Index]);
+  end;
+  Write(']}');
   WriteLn;
   Flush(Output);
 end;
@@ -131,9 +477,15 @@ procedure WriteTileResponse(AAnalysis: TFftwAnalysis;
 var
   FrameIdx: Integer;
   BinIdx: Integer;
+  CopyBegin: Integer;
+  CopyEnd: Integer;
+  OldX0: Integer;
+  Correction: Double;
   RangeStartHz: Double;
   RangeStopHz: Double;
-  FrequencyHz: Double;
+  Signature: TViewportCacheSignature;
+  BinFrequenciesHz: array of Double;
+  TileValues: array of Single;
 begin
   Write('{"ok":true,"cmd":"get-tile"');
   Write(',"analysisId":"', EscapeJson(AAnalysis.AnalysisId), '"');
@@ -156,14 +508,48 @@ begin
     RangeStartHz := AAnalysis.BinHz(ABinStart);
     RangeStopHz := AAnalysis.BinHz(ABinStart + ABinCount - 1);
   end;
+
+  Signature := DefaultViewportCacheSignature;
+  Signature.DirtyToken := TileCacheAnalysisToken;
+  Signature.SamplesPerPixel := AAnalysis.HopSize;
+  Signature.StartTimeSec := TileViewportStartTimeSec(AAnalysis, AFrameStart);
+  Signature.SampleRate := AAnalysis.SampleRate;
+  Signature.StretchRatio := 1.0;
+  Signature.WindowSize := AAnalysis.WindowSize;
+  Signature.FrequencyGain := AAnalysis.Config.FrequencyGain;
+  Signature.DataMode := AAnalysis.Config.DataMode;
+  Signature.FrequencyScale := AAnalysis.Config.FrequencyScale;
+
+  SetLength(BinFrequenciesHz, ADisplayBinCount);
+  BuildTileFrequencyMap(AAnalysis.Config, RangeStartHz, RangeStopHz,
+    ADisplayBinCount, BinFrequenciesHz);
+
+  CopyBegin := 0;
+  CopyEnd := 0;
+  OldX0 := 0;
+  Correction := 0.0;
+  if CanReuseTileCache(Signature, AFrameCount, ADisplayBinCount,
+     RangeStartHz, RangeStopHz) then
+    FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
+      Signature, OldX0, Correction, CopyBegin, CopyEnd);
+
+  SetLength(TileValues, AFrameCount * ADisplayBinCount);
+  ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
+    CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+
+  ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
+  FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
+  if Length(TileValues) > 0 then
+    Move(TileValues[0], TileCache.Values[0], Length(TileValues) * SizeOf(Single));
+  TileCacheRangeStartHz := RangeStartHz;
+  TileCacheRangeStopHz := RangeStopHz;
+
   Write(',"binFrequenciesHz":[');
   for BinIdx := 0 to ADisplayBinCount - 1 do
   begin
     if BinIdx > 0 then
       Write(',');
-    FrequencyHz := ProjectedFrequencyHz(AAnalysis.Config, RangeStartHz, RangeStopHz,
-      BinIdx, ADisplayBinCount);
-    Write(JsonFloat(FrequencyHz));
+    Write(JsonFloat(BinFrequenciesHz[BinIdx]));
   end;
   Write(']');
   Write(',"frames":[');
@@ -178,10 +564,7 @@ begin
     begin
       if BinIdx > 0 then
         Write(',');
-      FrequencyHz := ProjectedFrequencyHz(AAnalysis.Config, RangeStartHz, RangeStopHz,
-        BinIdx, ADisplayBinCount);
-      Write(JsonFloat(AAnalysis.InterpolatedDataValueAtFrequency(AFrameStart + FrameIdx,
-        FrequencyHz)));
+      Write(JsonFloat(TileValues[(FrameIdx * ADisplayBinCount) + BinIdx]));
     end;
     Write(']}');
   end;
@@ -243,6 +626,90 @@ begin
     Result := D.AsFloat;
 end;
 
+function JsonBooleanValue(AObj: TJSONObject; const AName: string;
+  ADefault: Boolean): Boolean;
+var
+  D: TJSONData;
+begin
+  D := JsonValue(AObj, AName);
+  if D = nil then
+    Result := ADefault
+  else
+    Result := D.AsBoolean;
+end;
+
+function JsonFloatBufferValue(AObj: TJSONObject;
+  const AName: string): TAvtxFloatBuffer;
+var
+  D: TJSONData;
+  Arr: TJSONArray;
+  Index: Integer;
+begin
+  D := JsonValue(AObj, AName);
+  if D = nil then
+    raise Exception.CreateFmt('%s is required', [AName]);
+  if D.JSONType <> jtArray then
+    raise Exception.CreateFmt('%s must be a JSON array', [AName]);
+
+  Arr := TJSONArray(D);
+  SetLength(Result, Arr.Count);
+  for Index := 0 to Arr.Count - 1 do
+    Result[Index] := Arr.Items[Index].AsFloat;
+end;
+
+function ParseAuxOperation(const AValue: string): TKernelOperation;
+var
+  LowerValue: string;
+begin
+  LowerValue := LowerCase(Trim(AValue));
+  if (LowerValue = 'mdct-forward') or (LowerValue = 'mdct') then
+    Exit(koMdctForward);
+  if (LowerValue = 'mdct-inverse') or (LowerValue = 'imdct') then
+    Exit(koMdctInverse);
+  if (LowerValue = 'mdct-inverse-full') or (LowerValue = 'imdct-full') then
+    Exit(koMdctInverseFull);
+  if LowerValue = 'dct-forward' then
+    Exit(koDctForward);
+  if LowerValue = 'dct-inverse' then
+    Exit(koDctInverse);
+  if LowerValue = 'dst-forward' then
+    Exit(koDstForward);
+  if LowerValue = 'dst-inverse' then
+    Exit(koDstInverse);
+  raise Exception.CreateFmt('unsupported aux operation: %s', [AValue]);
+end;
+
+procedure ParseAuxFlags(AObj: TJSONObject; var ARequest: TAuxTransformRequest);
+var
+  D: TJSONData;
+  Arr: TJSONArray;
+  FlagName: string;
+  Index: Integer;
+begin
+  if JsonHas(AObj, 'flags') then
+  begin
+    D := JsonValue(AObj, 'flags');
+    if D.JSONType <> jtArray then
+      raise Exception.Create('flags must be a JSON array');
+    Arr := TJSONArray(D);
+    for Index := 0 to Arr.Count - 1 do
+    begin
+      FlagName := LowerCase(Trim(Arr.Items[Index].AsString));
+      if FlagName = 'unaligned' then
+        Include(ARequest.Flags, atrfUnaligned)
+      else if (FlagName = 'full-output') or (FlagName = 'full-imdct') then
+        Include(ARequest.Flags, atrfFullOutput)
+      else
+        raise Exception.CreateFmt('unsupported aux flag: %s', [Arr.Items[Index].AsString]);
+    end;
+  end;
+
+  if JsonHas(AObj, 'unaligned') and JsonBooleanValue(AObj, 'unaligned', False) then
+    Include(ARequest.Flags, atrfUnaligned);
+  if JsonHas(AObj, 'fullOutput') and JsonBooleanValue(AObj, 'fullOutput', False) then
+    Include(ARequest.Flags, atrfFullOutput);
+end;
+
 procedure EnsureCurrent(const AAnalysisId, ACmd: string);
 begin
   if Current = nil then
@@ -250,6 +717,167 @@ begin
   if (AAnalysisId <> '') and (AAnalysisId <> Current.AnalysisId) then
     raise Exception.CreateFmt('%s analysisId mismatch: expected %s, got %s',
       [ACmd, Current.AnalysisId, AAnalysisId]);
+end;
+
+function ClampFrameIndex(AAnalysis: TFftwAnalysis; AFrameIndex: Integer): Integer;
+begin
+  if AFrameIndex < 0 then
+    Result := 0
+  else if AFrameIndex >= AAnalysis.FrameCount then
+    Result := AAnalysis.FrameCount - 1
+  else
+    Result := AFrameIndex;
+end;
+
+function AnalysisFrameIndexFromTimeSec(AAnalysis: TFftwAnalysis;
+  ATimeSec: Double): Integer;
+var
+  Approx: Double;
+begin
+  Approx := ((ATimeSec * AAnalysis.SampleRate) - (AAnalysis.WindowSize / 2.0)) /
+    AAnalysis.HopSize;
+  Result := ClampFrameIndex(AAnalysis, Round(Approx));
+end;
+
+function LoadChannelSegment(const APath: string; AChannelIdx: Integer;
+  AStartSample: Int64; ASampleCount: Integer): TAvtxFloatBuffer;
+var
+  WavInfo: TWavInfo;
+  WavFile: File;
+  Interleaved: array of Single;
+  FrameIdx: Integer;
+  FramesRead: Integer;
+  Opened: Boolean;
+begin
+  if ASampleCount <= 0 then
+    raise Exception.Create('mdct-edit-preview sampleCount must be > 0');
+
+  Opened := False;
+  try
+    if not WavOpen(APath, WavFile, WavInfo) then
+    begin
+      Opened := True;
+      raise Exception.Create('WavReader: could not locate data chunk');
+    end;
+    Opened := True;
+
+    if (AChannelIdx < 0) or (AChannelIdx >= WavInfo.Channels) then
+      raise Exception.CreateFmt('WavReader: channel %d out of range (file has %d)',
+        [AChannelIdx, WavInfo.Channels]);
+    if (AStartSample < 0) or (AStartSample + ASampleCount > WavInfo.SampleCount) then
+      raise Exception.Create('mdct-edit-preview requested sample window is out of range');
+
+    Seek(WavFile, WavInfo.DataOffset + (AStartSample * WavInfo.BytesPerFrame));
+    SetLength(Interleaved, ASampleCount * WavInfo.Channels);
+    FramesRead := WavReadFrames(WavFile, WavInfo, @Interleaved[0], ASampleCount);
+    if FramesRead <> ASampleCount then
+      raise Exception.CreateFmt('mdct-edit-preview read %d of %d samples',
+        [FramesRead, ASampleCount]);
+
+    SetLength(Result, ASampleCount);
+    for FrameIdx := 0 to ASampleCount - 1 do
+      Result[FrameIdx] := Interleaved[(FrameIdx * WavInfo.Channels) + AChannelIdx];
+  finally
+    if Opened then
+      CloseFile(WavFile);
+  end;
+end;
+
+procedure LoadAnalysisWindow(AAnalysis: TFftwAnalysis; AFrameIndex,
+  ASampleCount: Integer; out ASamples: TAvtxFloatBuffer;
+  out AFrameTimeSec: Double; out ASampleStart: Int64);
+var
+  CenterSample: Int64;
+begin
+  AFrameIndex := ClampFrameIndex(AAnalysis, AFrameIndex);
+  AFrameTimeSec := AAnalysis.FrameTime(AFrameIndex);
+  CenterSample := Int64(AFrameIndex) * AAnalysis.HopSize +
+    (AAnalysis.WindowSize div 2);
+  ASampleStart := CenterSample - (ASampleCount div 2);
+  if ASampleStart < 0 then
+    ASampleStart := 0
+  else if ASampleStart + ASampleCount > AAnalysis.SampleCount then
+    ASampleStart := AAnalysis.SampleCount - ASampleCount;
+
+  ASamples := LoadChannelSegment(AAnalysis.InputPath, AAnalysis.ChannelIdx,
+    ASampleStart, ASampleCount);
+end;
+
+procedure ResolveMdctPreviewSource(AObj: TJSONObject;
+  out ASamples: TAvtxFloatBuffer; out ASourceMode, AAnalysisId: string;
+  out AFrameIndex: Integer; out AFrameTimeSec: Double; out ASampleStart: Int64);
+var
+  Analysis: TFftwAnalysis;
+  RequestedSampleCount: Integer;
+begin
+  ASourceMode := 'samples';
+  AAnalysisId := '';
+  AFrameIndex := -1;
+  AFrameTimeSec := 0.0;
+  ASampleStart := -1;
+
+  if JsonHas(AObj, 'samples') then
+  begin
+    ASamples := JsonFloatBufferValue(AObj, 'samples');
+    Exit;
+  end;
+
+  EnsureCurrent(JsonString(AObj, 'analysisId', ''), 'mdct-edit-preview');
+  Analysis := Current;
+  ASourceMode := 'analysis-window';
+  AAnalysisId := Analysis.AnalysisId;
+
+  RequestedSampleCount := JsonInteger(AObj, 'sampleCount', Analysis.WindowSize);
+  if RequestedSampleCount <= 0 then
+    raise Exception.Create('mdct-edit-preview sampleCount must be > 0');
+  if Odd(RequestedSampleCount) then
+    raise Exception.Create('mdct-edit-preview sampleCount must be even');
+  if RequestedSampleCount > Analysis.SampleCount then
+    raise Exception.Create('mdct-edit-preview sampleCount exceeds analysis length');
+
+  if JsonHas(AObj, 'frameIndex') then
+    AFrameIndex := ClampFrameIndex(Analysis,
+      JsonInteger(AObj, 'frameIndex', 0))
+  else if JsonHas(AObj, 'timeSec') then
+    AFrameIndex := AnalysisFrameIndexFromTimeSec(Analysis,
+      JsonFloatValue(AObj, 'timeSec', 0.0))
+  else
+    AFrameIndex := 0;
+
+  LoadAnalysisWindow(Analysis, AFrameIndex, RequestedSampleCount, ASamples,
+    AFrameTimeSec, ASampleStart);
+end;
+
+procedure ApplyMdctPreviewEdits(var ACoefficients: TAvtxFloatBuffer;
+  AGain: Double; AMuteStart, AMuteCount: Integer); forward;
+
+procedure ExecuteMdctEditPreviewCore(const ASamples: TAvtxFloatBuffer;
+  AGain: Double; AMuteStart, AMuteCount: Integer; out ARoute: TTransformRoute;
+  out AForwardResult, APreviewResult: TAuxTransformResult;
+  out AEditedCoefficients: TAvtxFloatBuffer);
+var
+  Kernel: TTransformKernel;
+  ForwardRequest: TAuxTransformRequest;
+  PreviewRequest: TAuxTransformRequest;
+begin
+  Kernel := EnsureAuxKernel;
+
+  ForwardRequest := DefaultAuxTransformRequest(koMdctForward, ASamples);
+  ExecuteAuxTransformRequest(Kernel, ForwardRequest, AForwardResult);
+  if AForwardResult.LogicalOutputLength <= 0 then
+    raise Exception.Create('mdct-edit-preview failed to produce MDCT coefficients');
+
+  AEditedCoefficients := DenseFloatBufferCopy(AForwardResult.Output,
+    AForwardResult.LogicalOutputLength, AForwardResult.OutputStrideBytes);
+  ApplyMdctPreviewEdits(AEditedCoefficients, AGain, AMuteStart, AMuteCount);
+
+  PreviewRequest := DefaultAuxTransformRequest(koMdctInverseFull,
+    AEditedCoefficients);
+  ExecuteAuxTransformRequest(Kernel, PreviewRequest, APreviewResult);
+  if APreviewResult.LogicalOutputLength <= 0 then
+    raise Exception.Create('mdct-edit-preview failed to reconstruct preview samples');
+
+  ARoute := Kernel.ResolveRoute(koMdctInverseFull);
 end;
 
 procedure HandleOpenAnalysis(AObj: TJSONObject);
@@ -297,6 +925,8 @@ begin
       Current.Free;
     Current := NewAnalysis;
     NewAnalysis := nil;
+    Inc(TileCacheAnalysisToken);
+    ResetTileCacheState;
     WriteOpenAnalysisResponse(Current);
   finally
     NewAnalysis.Free;
@@ -331,6 +961,185 @@ begin
     JsonFloatValue(AObj, 'freqEndHz', 0.0)
   );
   WriteAreaQueryResponse(Current.AnalysisId, ResultRec);
+end;
+
+procedure HandleAuxTransform(AObj: TJSONObject);
+var
+  InputData: TAvtxFloatBuffer;
+  Kernel: TTransformKernel;
+  Request: TAuxTransformRequest;
+  ResultData: TAuxTransformResult;
+  Route: TTransformRoute;
+begin
+  InputData := JsonFloatBufferValue(AObj, 'input');
+  if Length(InputData) <= 0 then
+    raise Exception.Create('aux-transform input must not be empty');
+
+  Request := DefaultAuxTransformRequest(
+    ParseAuxOperation(JsonString(AObj, 'operation', '')), InputData);
+  if JsonHas(AObj, 'logicalLength') then
+    Request.LogicalLength := JsonInteger(AObj, 'logicalLength', Request.LogicalLength);
+  if JsonHas(AObj, 'inputStrideBytes') then
+    Request.InputStrideBytes := JsonInteger(AObj, 'inputStrideBytes', Request.InputStrideBytes);
+  if JsonHas(AObj, 'outputStrideBytes') then
+    Request.OutputStrideBytes := JsonInteger(AObj, 'outputStrideBytes', Request.OutputStrideBytes);
+  ParseAuxFlags(AObj, Request);
+
+  Kernel := EnsureAuxKernel;
+  Route := Kernel.ResolveRoute(Request.Operation);
+  ExecuteAuxTransformRequest(Kernel, Request, ResultData);
+  if ResultData.LogicalOutputLength <= 0 then
+    raise Exception.CreateFmt('aux-transform %s produced no output; check input length and flags',
+      [KernelOperationName(Request.Operation)]);
+  WriteAuxTransformResponse(Route, ResultData);
+end;
+
+procedure ApplyMdctPreviewEdits(var ACoefficients: TAvtxFloatBuffer;
+  AGain: Double; AMuteStart, AMuteCount: Integer);
+var
+  Index: Integer;
+  MuteStop: Integer;
+begin
+  for Index := 0 to High(ACoefficients) do
+    ACoefficients[Index] := ACoefficients[Index] * AGain;
+
+  if AMuteCount <= 0 then
+    Exit;
+
+  MuteStop := Min(Length(ACoefficients), AMuteStart + AMuteCount);
+  for Index := Max(0, AMuteStart) to MuteStop - 1 do
+    ACoefficients[Index] := 0.0;
+end;
+
+procedure HandleMdctEditPreview(AObj: TJSONObject);
+var
+  Samples: TAvtxFloatBuffer;
+  EditedCoefficients: TAvtxFloatBuffer;
+  ForwardResult: TAuxTransformResult;
+  PreviewResult: TAuxTransformResult;
+  Route: TTransformRoute;
+  GainValue: Double;
+  MuteStart: Integer;
+  MuteCount: Integer;
+  SourceMode: string;
+  AnalysisId: string;
+  FrameIndex: Integer;
+  FrameTimeSec: Double;
+  SampleStart: Int64;
+begin
+  ResolveMdctPreviewSource(AObj, Samples, SourceMode, AnalysisId,
+    FrameIndex, FrameTimeSec, SampleStart);
+  if Length(Samples) <= 0 then
+    raise Exception.Create('mdct-edit-preview samples must not be empty');
+  if Odd(Length(Samples)) then
+    raise Exception.Create('mdct-edit-preview requires an even number of samples');
+
+  GainValue := JsonFloatValue(AObj, 'gain', 1.0);
+  MuteStart := JsonInteger(AObj, 'muteStart', 0);
+  MuteCount := JsonInteger(AObj, 'muteCount', 0);
+  if MuteStart < 0 then
+    raise Exception.Create('mdct-edit-preview muteStart must be >= 0');
+  if MuteCount < 0 then
+    raise Exception.Create('mdct-edit-preview muteCount must be >= 0');
+
+  ExecuteMdctEditPreviewCore(Samples, GainValue, MuteStart, MuteCount,
+    Route, ForwardResult, PreviewResult, EditedCoefficients);
+  WriteMdctEditPreviewResponse(Route, ForwardResult, PreviewResult,
+    EditedCoefficients, GainValue, MuteStart, MuteCount, Length(Samples),
+    SourceMode, AnalysisId, FrameIndex, FrameTimeSec, SampleStart);
+end;
+
+procedure HandleMdctEditPreviewRange(AObj: TJSONObject);
+var
+  Analysis: TFftwAnalysis;
+  AnalysisId: string;
+  FrameStart: Integer;
+  FrameEnd: Integer;
+  FrameStep: Integer;
+  FrameIndex: Integer;
+  RequestedSampleCount: Integer;
+  GainValue: Double;
+  MuteStart: Integer;
+  MuteCount: Integer;
+  Route: TTransformRoute;
+  Samples: TAvtxFloatBuffer;
+  ItemIndex: Integer;
+  ItemCount: Integer;
+  Items: array of TMdctPreviewItem;
+begin
+  AnalysisId := JsonString(AObj, 'analysisId', '');
+  EnsureCurrent(AnalysisId, 'mdct-edit-preview-range');
+  Analysis := Current;
+
+  RequestedSampleCount := JsonInteger(AObj, 'sampleCount', Analysis.WindowSize);
+  if RequestedSampleCount <= 0 then
+    raise Exception.Create('mdct-edit-preview-range sampleCount must be > 0');
+  if Odd(RequestedSampleCount) then
+    raise Exception.Create('mdct-edit-preview-range sampleCount must be even');
+  if RequestedSampleCount > Analysis.SampleCount then
+    raise Exception.Create('mdct-edit-preview-range sampleCount exceeds analysis length');
+
+  if JsonHas(AObj, 'frameStart') then
+    FrameStart := ClampFrameIndex(Analysis, JsonInteger(AObj, 'frameStart', 0))
+  else if JsonHas(AObj, 'timeStartSec') then
+    FrameStart := AnalysisFrameIndexFromTimeSec(Analysis,
+      JsonFloatValue(AObj, 'timeStartSec', 0.0))
+  else
+    FrameStart := 0;
+
+  if JsonHas(AObj, 'frameEnd') then
+    FrameEnd := ClampFrameIndex(Analysis, JsonInteger(AObj, 'frameEnd', FrameStart))
+  else if JsonHas(AObj, 'timeEndSec') then
+    FrameEnd := AnalysisFrameIndexFromTimeSec(Analysis,
+      JsonFloatValue(AObj, 'timeEndSec', Analysis.FrameTime(FrameStart)))
+  else
+    FrameEnd := FrameStart;
+
+  if FrameEnd < FrameStart then
+    raise Exception.Create('mdct-edit-preview-range frameEnd must be >= frameStart');
+
+  FrameStep := JsonInteger(AObj, 'frameStep', 1);
+  if FrameStep <= 0 then
+    raise Exception.Create('mdct-edit-preview-range frameStep must be > 0');
+
+  GainValue := JsonFloatValue(AObj, 'gain', 1.0);
+  MuteStart := JsonInteger(AObj, 'muteStart', 0);
+  MuteCount := JsonInteger(AObj, 'muteCount', 0);
+  if MuteStart < 0 then
+    raise Exception.Create('mdct-edit-preview-range muteStart must be >= 0');
+  if MuteCount < 0 then
+    raise Exception.Create('mdct-edit-preview-range muteCount must be >= 0');
+
+  ItemCount := ((FrameEnd - FrameStart) div FrameStep) + 1;
+  if ItemCount > 32 then
+    raise Exception.Create('mdct-edit-preview-range selects too many frames; narrow the range or increase frameStep');
+
+  SetLength(Items, ItemCount);
+  ItemIndex := 0;
+  FrameIndex := FrameStart;
+  while FrameIndex <= FrameEnd do
+  begin
+    Items[ItemIndex].FrameIndex := FrameIndex;
+    Items[ItemIndex].SourceLength := RequestedSampleCount;
+    LoadAnalysisWindow(Analysis, FrameIndex, RequestedSampleCount, Samples,
+      Items[ItemIndex].FrameTimeSec, Items[ItemIndex].SampleStart);
+    ExecuteMdctEditPreviewCore(Samples, GainValue, MuteStart, MuteCount,
+      Route, Items[ItemIndex].ForwardResult, Items[ItemIndex].PreviewResult,
+      Items[ItemIndex].EditedCoefficients);
+    Items[ItemIndex].PeakAbs := BufferPeakAbs(Items[ItemIndex].PreviewResult.Output,
+      Items[ItemIndex].PreviewResult.LogicalOutputLength,
+      Items[ItemIndex].PreviewResult.OutputStrideBytes);
+    Items[ItemIndex].Rms := BufferRms(Items[ItemIndex].PreviewResult.Output,
+      Items[ItemIndex].PreviewResult.LogicalOutputLength,
+      Items[ItemIndex].PreviewResult.OutputStrideBytes);
+
+    Inc(ItemIndex);
+    Inc(FrameIndex, FrameStep);
+  end;
+
+  WriteMdctEditPreviewRangeResponse(Route, Analysis.AnalysisId, FrameStart,
+    FrameEnd, FrameStep, RequestedSampleCount, GainValue, MuteStart,
+    MuteCount, Items);
 end;
 
 procedure HandleGetTile(AObj: TJSONObject);
@@ -377,6 +1186,7 @@ begin
     if (AnalysisId = '') or (AnalysisId = Current.AnalysisId) then
     begin
       FreeAndNil(Current);
+      ResetTileCacheState;
       WriteCloseResponse(AnalysisId);
     end
     else
@@ -397,6 +1207,8 @@ procedure HandleQuit(var ADone: Boolean);
 begin
   if Assigned(Current) then
     FreeAndNil(Current);
+  ResetAuxKernelState;
+  ResetTileCacheState;
   WriteLn('{"ok":true,"cmd":"quit"}');
   Flush(Output);
   ADone := True;
@@ -425,6 +1237,12 @@ begin
       HandlePointQuery(Obj)
     else if Cmd = 'area-query' then
       HandleAreaQuery(Obj)
+    else if Cmd = 'aux-transform' then
+      HandleAuxTransform(Obj)
+    else if Cmd = 'mdct-edit-preview' then
+      HandleMdctEditPreview(Obj)
+    else if Cmd = 'mdct-edit-preview-range' then
+      HandleMdctEditPreviewRange(Obj)
     else if Cmd = 'get-tile' then
       HandleGetTile(Obj)
     else if Cmd = 'close-analysis' then
@@ -448,6 +1266,8 @@ var
 begin
   JsonFs := DefaultFormatSettings;
   JsonFs.DecimalSeparator := '.';
+  ResetAuxKernelState;
+  ResetTileCacheState;
   Done := False;
   while not EOF(Input) do
   begin
@@ -460,4 +1280,6 @@ begin
   end;
   if Assigned(Current) then
     FreeAndNil(Current);
+  ResetAuxKernelState;
+  ResetTileCacheState;
 end.

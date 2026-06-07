@@ -669,6 +669,8 @@ var
   SumMag: Double;
   SumValue: Double;
   MaxMag: Double;
+  PeakSelector: Double;
+  PeakCandidate: Double;
   Mag: Single;
   Value: Single;
 begin
@@ -706,6 +708,7 @@ begin
   SumMag := 0.0;
   SumValue := 0.0;
   MaxMag := -1.0;
+  PeakSelector := -1.0;
   for FrameIdx := Result.FrameStart to Result.FrameEnd do
     for BinIdx := Result.BinStart to Result.BinEnd do
     begin
@@ -717,9 +720,19 @@ begin
       if Mag > MaxMag then
       begin
         MaxMag := Mag;
-        Result.PeakValue := Value;
         Result.MaxMagnitude := Mag;
         Result.MaxDb := RawMagnitudeToDb(Mag, -120.0);
+      end;
+
+      if FConfig.DataMode = admReassignment then
+        PeakCandidate := Value
+      else
+        PeakCandidate := Mag;
+
+      if PeakCandidate > PeakSelector then
+      begin
+        PeakSelector := PeakCandidate;
+        Result.PeakValue := Value;
         Result.PeakFrameIndex := FrameIdx;
         Result.PeakBinIndex := BinIdx;
         Result.PeakTimeSec := FrameTime(FrameIdx);

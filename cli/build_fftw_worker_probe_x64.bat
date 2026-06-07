@@ -8,6 +8,7 @@ set "CFG_FILE=%~dp0fpc-x64.cfg"
 set "MSYS2_ROOT=c:\bin\msys64"
 set "LIB_SRC_DIR=%~dp0..\lib\src"
 set "FFTW_LIB_DIR=%~dp0..\lib\build\fftw-static-win64\install\lib"
+set "AVTX_LIB_DIR=%~dp0..\lib\build\avtx-bridge-win64\install\lib"
 
 if defined MSYS2_ROOT_OVERRIDE (
     set "MSYS2_ROOT=%MSYS2_ROOT_OVERRIDE%"
@@ -38,6 +39,11 @@ if not exist "%FFTW_LIB_DIR%\libfftw3f.a" (
     echo   Expected: %FFTW_LIB_DIR%\libfftw3f.a
     exit /b 1
 )
+if not exist "%AVTX_LIB_DIR%\libavtx_bridge.a" (
+    echo ERROR: AVTX bridge static archive not found.
+    echo   Expected: %AVTX_LIB_DIR%\libavtx_bridge.a
+    exit /b 1
+)
 if not exist "%MSYS2_ROOT%\mingw64\lib\libucrt.a" (
     echo ERROR: UCRT import library not found.
     echo   Expected: %MSYS2_ROOT%\mingw64\lib\libucrt.a
@@ -51,7 +57,7 @@ if errorlevel 1 exit /b 1
 
 if not exist build\x64\dcu mkdir build\x64\dcu
 
-"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" SpectrumCoreFftwWorkerProbe.pas
+"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%AVTX_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" SpectrumCoreFftwWorkerProbe.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

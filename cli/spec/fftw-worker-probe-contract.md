@@ -1,6 +1,6 @@
 # FFTW Worker Probe Contract
 
-Purpose: validate the `standalone GPL CLI worker` shape against an FFTW-backed spectral-analysis core.
+Purpose: validate the `standalone GPL CLI worker` shape against an FFTW-backed spectral-analysis core plus an AVTX-backed auxiliary transform hook.
 
 ## Transport
 
@@ -80,6 +80,76 @@ Response:
 {"ok":true,"cmd":"get-tile","analysisId":"a1","frameStart":40,"frameCount":2,"binStart":4,"binCount":16,"sourceBinCount":182,"data":"magnitude","fscale":"log","viewStartHz":80.0,"viewStopHz":4000.0,"binFrequenciesHz":[80.0,97.2,...,4000.0],"frames":[{"frameIndex":40,"timeSec":0.487,"bins":[...]},{"frameIndex":41,"timeSec":0.499,"bins":[...]}]}
 ```
 
+### `aux-transform`
+
+Request:
+
+```json
+{"cmd":"aux-transform","operation":"mdct-forward","input":[0.25,-1.0,0.5,2.0,-0.75,1.5,-0.5,0.125]}
+```
+
+Response:
+
+```json
+{"ok":true,"cmd":"aux-transform","operation":"mdct-forward","backend":"avtx","role":"auxiliary","bridgeVersion":"avtx-bridge-tx-subset-3","apiLevel":5,"binding":"native-static","logicalOutputLength":4,"outputStrideBytes":4,"effectiveFlags":[],"output":[-1.726000,1.596328,-2.757174,-0.526216]}
+```
+
+Additional request fields:
+
+- `operation`: `mdct-forward`, `mdct-inverse`, `mdct-inverse-full`, `dct-forward`, `dct-inverse`, `dst-forward`, `dst-inverse`
+- `input`: dense float array
+- optional `logicalLength`, `inputStrideBytes`, `outputStrideBytes`
+- optional flags via `flags:["unaligned","full-output"]` or booleans `unaligned`, `fullOutput`
+
+### `mdct-edit-preview`
+
+Request:
+
+```json
+{"cmd":"mdct-edit-preview","analysisId":"sine","timeSec":0.50,"sampleCount":8}
+```
+
+Response:
+
+```json
+{"ok":true,"cmd":"mdct-edit-preview","sourceMode":"analysis-window","analysisId":"sine","frameIndex":41,"frameTimeSec":0.499229,"sampleStart":22012,"backend":"avtx","role":"auxiliary","bridgeVersion":"avtx-bridge-tx-subset-3","apiLevel":5,"binding":"native-static","sourceLength":8,"logicalCoeffCount":4,"previewLength":8,"gain":1.0,"muteStart":0,"muteCount":0,"coefficients":[3.306162,0.993523,-0.693905,-0.577425],"editedCoefficients":[3.306162,0.993523,-0.693905,-0.577425],"previewSamples":[0.123444,0.041199,-0.041199,-0.123444,-1.778259,-1.785278,-1.785278,-1.778259],"peakAbs":1.785278,"rms":1.261582}
+```
+
+Additional request fields:
+
+- either `samples` or `analysisId` must be provided
+- `samples`: even-length dense PCM block for direct preview mode
+- `analysisId`: active analysis session whose source WAV/channel should provide the preview window
+- optional `frameIndex` or `timeSec`: choose the source analysis frame; if both are omitted, frame `0` is used
+- optional `sampleCount`: even-length window centered on the selected analysis frame; defaults to the active analysis `window`
+- optional `gain`: scalar applied to all MDCT coefficients before inverse preview
+- optional `muteStart`, `muteCount`: zero a coefficient range before inverse preview
+
+### `mdct-edit-preview-range`
+
+Request:
+
+```json
+{"cmd":"mdct-edit-preview-range","analysisId":"sine","timeStartSec":0.49,"timeEndSec":0.51,"sampleCount":8}
+```
+
+Response:
+
+```json
+{"ok":true,"cmd":"mdct-edit-preview-range","sourceMode":"analysis-range","analysisId":"sine","frameStart":40,"frameEnd":42,"frameStep":1,"sampleCount":8,"itemCount":3,"backend":"avtx","role":"auxiliary","bridgeVersion":"avtx-bridge-tx-subset-3","apiLevel":5,"binding":"native-static","gain":1.0,"muteStart":0,"muteCount":0,"maxPeakAbs":1.953156,"meanRms":1.075802,"items":[{"frameIndex":40,"frameTimeSec":0.487619,"sampleStart":21500,"sourceLength":8,"logicalCoeffCount":4,"previewLength":8,"coefficients":[1.599715,0.307243,-0.258463,-0.200844],"editedCoefficients":[1.599715,0.307243,-0.258463,-0.200844],"previewSamples":[...],"peakAbs":0.820831,"rms":0.587434},{"frameIndex":41,"frameTimeSec":0.499229,"sampleStart":22012,"sourceLength":8,"logicalCoeffCount":4,"previewLength":8,"coefficients":[3.306162,0.993523,-0.693905,-0.577425],"editedCoefficients":[3.306162,0.993523,-0.693905,-0.577425],"previewSamples":[...],"peakAbs":1.785278,"rms":1.261582},{"frameIndex":42,"frameTimeSec":0.510839,"sampleStart":22524,"sourceLength":8,"logicalCoeffCount":4,"previewLength":8,"coefficients":[3.537474,1.236496,-0.819768,-0.696404],"editedCoefficients":[3.537474,1.236496,-0.819768,-0.696404],"previewSamples":[...],"peakAbs":1.953156,"rms":1.378389}]}
+```
+
+Additional request fields:
+
+- `analysisId`: active analysis session that owns the frame/time mapping for the selected range
+- optional `frameStart` or `timeStartSec`: first source analysis frame; if both are omitted, frame `0` is used
+- optional `frameEnd` or `timeEndSec`: last source analysis frame; if both are omitted, the range collapses to one frame
+- optional `frameStep`: stride between emitted frames; defaults to `1`
+- optional `sampleCount`: even-length window centered on each selected analysis frame; defaults to the active analysis `window`
+- optional `gain`: scalar applied to all MDCT coefficients before inverse preview
+- optional `muteStart`, `muteCount`: zero a coefficient range before inverse preview for every selected frame
+- the current probe rejects more than `32` emitted items in one request
+
 ### `close-analysis`
 
 Request:
@@ -112,12 +182,18 @@ Response:
 
 - The probe stores **linear magnitudes** as its canonical frame payload.
 - The probe stores magnitude plus wrapped and unwrapped phase views for the same FFT frames inside one worker-owned analysis store.
+- `aux-transform` exposes the first worker-visible AVTX feature hook on the same JSON boundary; this does not change the FFTW-owned canonical spectral store.
+- `mdct-edit-preview` is the first higher-level AVTX capability on that boundary: it performs MDCT forward, applies simple coefficient-domain edits, and returns full IMDCT preview samples plus summary stats.
+- `mdct-edit-preview` can either consume direct PCM samples or source an even-length PCM window from the active analysis session by `analysisId` plus `frameIndex` or `timeSec`; this keeps the preview path aligned with the same frame/time mapping used by the FFTW worker.
+- `mdct-edit-preview-range` reuses the same AVTX preview/resynthesis core over a selected analysis-frame range and returns one per-frame preview item plus range-level summary stats; this keeps the auxiliary edit-preview path tied to the FFTW-owned canonical analysis timeline rather than introducing a second store.
 - `point-query` and `area-query` keep magnitude-derived fields (`magnitude`, `db`) stable; `displayDb` and `normalized` apply view transforms such as `gain`, `frequencyGain`, `drange`, and `limit`, while `value` / `meanValue` / `peakValue` follow the selected `data` mode.
 - `start` and `stop` affect the default tile view range; they do not crop the canonical FFT data store.
 - `get-tile` now returns `binFrequenciesHz` for the emitted `bins`; with `fscale=log`, tile magnitudes are interpolated from canonical linear FFT bins onto a log-spaced display frequency map.
-- With `data=reassign`, tile values and `value` / `meanValue` / `peakValue` fields come from a worker-owned reassigned-magnitude buffer populated by time/frequency correction math; `magnitude`, `db`, `displayDb`, and `normalized` remain anchored to the canonical magnitude store.
+- With `data=reassign`, tile values and `value` / `meanValue` / `peakValue` fields come from a worker-owned reassigned-magnitude buffer populated by time/frequency correction math; `area-query` peak selection is mode-aware in this mode, while `magnitude`, `db`, `displayDb`, `normalized`, `meanMagnitude`, `maxMagnitude`, and `maxDb` remain anchored to the canonical magnitude store.
 - With `data=phase`, tile values and `value` fields use wrapped radians in `[-pi, pi]`; with `data=uphase`, values use frequency-axis unwrapped radians for the same underlying frames.
 - `frequencyGain` follows the Audacity-style frequency-dependent dB shaping idea: lower-than-1kHz bins are attenuated and higher-than-1kHz bins are boosted in display-oriented fields, without changing canonical magnitudes.
 - Supported analysis-affecting options in this probe: `window`, `hop`, `overlap`, `channel`, `win_func`, `data`, `fscale`, `start`, `stop`, `gain`, `frequencyGain`, `drange`, `limit`.
+- Repeated overlapping `get-tile` requests now reuse product-local viewport-cache rules derived from Audacity `SpecCache` (`Matches`, `findCorrection`, `fillWhere`) to avoid recomputing unchanged frame rows.
+- The first concrete AVTX product hook is `MDCT/IMDCT` exposure through `aux-transform`, and the first higher-level AVTX product capability is `mdct-edit-preview`; `DCT/DST` ride on the same auxiliary request surface, but FFTW remains the primary spectral/query backend.
 - Raster-only `showspectrumpic` options such as `size`, `slide`, `color`, `rotation`, `legend`, `opacity`, and `fps` are intentionally out of scope for this contract.
 - This is a proof-of-shape artifact, not the final shipping worker protocol.

@@ -1,0 +1,21 @@
+
+C:\projects\KKMindWave\SpectrumCore\lib\vendor\audacity\3.7.8\scripts\piped-work\pipeclient.py:192: DeprecationWarning: isSet() is deprecated, use is_set() instead
+  if PipeClient.reader_pipe_broken.isSet():
+C:\projects\KKMindWave\SpectrumCore\lib\vendor\audacity\3.7.8\scripts\piped-work\pipeclient.py:248: DeprecationWarning: isSet() is deprecated, use is_set() instead
+  if not PipeClient.reply_ready.isSet():
+Enter command or 'Q' to quit: Sending command: GetPreference: Name=/Spectrum/Range
+120
+BatchCommand finished: OK
+Execution time: 39.02ms
+
+Enter command or 'Q' to quit: Sending command: GetPreference: Name=/Spectrum/ScaleType
+1
+BatchCommand finished: OK
+Execution time: 36.88ms
+
+Enter command or 'Q' to quit: Sending command: GetPreference: Name=/Spectrum/FFTSize
+2048
+BatchCommand finished: OK
+Execution time: 48.74ms
+
+Enter command or 'Q' to quit: 

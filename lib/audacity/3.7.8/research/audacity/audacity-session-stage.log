@@ -1,0 +1,42 @@
+
+C:\projects\KKMindWave\SpectrumCore\lib\vendor\audacity\3.7.8\scripts\piped-work\pipeclient.py:192: DeprecationWarning: isSet() is deprecated, use is_set() instead
+  if PipeClient.reader_pipe_broken.isSet():
+C:\projects\KKMindWave\SpectrumCore\lib\vendor\audacity\3.7.8\scripts\piped-work\pipeclient.py:248: DeprecationWarning: isSet() is deprecated, use is_set() instead
+  if not PipeClient.reply_ready.isSet():
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/ScaleType Value=1 Reload=0
+BatchCommand finished: OK
+Execution time: 43.09ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/MinFreq Value=80 Reload=0
+BatchCommand finished: OK
+Execution time: 39.01ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/MaxFreq Value=4000 Reload=0
+BatchCommand finished: OK
+Execution time: 35.17ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/Gain Value=0 Reload=0
+BatchCommand finished: OK
+Execution time: 34.78ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/Range Value=120 Reload=0
+BatchCommand finished: OK
+Execution time: 35.73ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/FrequencyGain Value=0 Reload=0
+BatchCommand finished: OK
+Execution time: 38.06ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/FFTSize Value=2048 Reload=0
+BatchCommand finished: OK
+Execution time: 43.55ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/WindowType Value=3 Reload=0
+BatchCommand finished: OK
+Execution time: 37.61ms
+
+Enter command or 'Q' to quit: Sending command: SetPreference: Name=/Spectrum/Algorithm Value=0 Reload=0
+BatchCommand finished: OK
+Execution time: 43.65ms
+
+Enter command or 'Q' to quit: 
