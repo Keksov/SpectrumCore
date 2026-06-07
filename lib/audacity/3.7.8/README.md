@@ -4,8 +4,8 @@ This folder is prepared for repeating the reference-pack workflow against the `v
 
 ## Current Contents
 
-- `research/tmp/`: normalized generator scripts copied from the AU4 workflow and adapted for 3.7.8 defaults.
-- `scripts/`: reserved for 3.7.8-specific build and utility scripts.
+- `scripts/`: normalized generator scripts and 3.7.8-specific build utilities.
+- `research/`: generated reference artifacts (audacity/ffmpeg/comparison).
 
 ## Path Policy
 

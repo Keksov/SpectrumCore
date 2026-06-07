@@ -13,4 +13,4 @@ Output #0, image2, to 'C:\projects\KKMindWave\SpectrumCore\lib\audacity\3.7.8\re
     Metadata:
       encoder         : Lavc62.36.100 bmp
 [out#0/image2 @ 0xa00037f80] video:960KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: unknown
-frame=    1 fps=0.0 q=-0.0 Lsize=N/A time=00:00:03.71 bitrate=N/A speed= 169x elapsed=0:00:00.02    
+frame=    1 fps=0.0 q=-0.0 Lsize=N/A time=00:00:03.71 bitrate=N/A speed= 167x elapsed=0:00:00.02    
