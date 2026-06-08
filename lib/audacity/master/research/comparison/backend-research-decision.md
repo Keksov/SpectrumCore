@@ -64,11 +64,16 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 
 ## Remaining Gates
 
+- **Identity gate (Candidate C scope)**: closed for the current branch. In this repo, `FFmpeg/libavutil AVTX` currently means the in-repo project-local `tx` subset plus bridge (`vendor/avtx`), aligned to FFmpeg semantics, not a direct upstream `libavutil/tx` object import. Any switch to direct upstream reuse reopens licensing/provenance and static-link evaluation.
 - **Worker-contract gate**: baseline proof is now closed for `open-analysis`, `get-tile`, `point-query`, `area-query`, `close-analysis`, and `quit` with saved evidence. If editing feedback remains in scope, add `mark-dirty-range` and `recompute-range` proof as a separate gate.
 - **Parity gate**: closed for the current canonical R5A set. The saved worker-side manifests cover `magnitude`, `phase`, and `uphase`, the current strict summary label is `match` for all seven canonical fixtures, and the archived baseline lives in `SpectrumCore/lib/audacity/master/research/comparison/r5a-final-parity-baseline-2026-06-04.md`.
 - **Reproducibility gate**: closed. Current local FFmpeg and Audacity provenance is pinned in `SpectrumCore/lib/audacity/3.7.8/research/comparison/reference-source-provenance-2026-06-07.md`, including the exact local workspace-built Audacity `3.7.8` runtime and hash-pinned `mod-script-pipe.dll`. External Audacity `3.7.7` captures remain historical only.
 - **FFTW static-link gate**: baseline probe closure is now green; the worker uses the product-local native static binding and validates without external FFTW runtime DLL dependency.
-- **AVTX static-link/value gate**: prove both that broader transform-family coverage materially helps product capability and that the required FFmpeg subset can be linked as objects/static libs into the same monolithic exe.
+- **AVTX static-link gate**: baseline probe closure is now green on the current Windows x64 path; `SpectrumCoreFftwWorkerProbe.exe` rebuilds with the AVTX static bridge and validates without external `libfftw3f.dll` or `avtx_bridge.dll` runtime dependency.
+- **AVTX coverage gate**: closed for the current scoped worker baseline. Saved Phase 4 artifact set (`avtx-phase4-coverage-win64/20260608-095315`) confirms canonical spectral command coverage plus full AVTX auxiliary operation coverage on the same worker boundary.
+- **AVTX value gate**: closed for the current scoped editing workflow (`mdct-edit-preview` / `mdct-edit-preview-range`) with saved Phase 5 evidence in `SpectrumCore/lib/audacity/master/research/comparison/avtx-value-probe.md`. Expansion beyond this scope remains open and should be treated as a follow-on value decision.
+- **AVTX compliance gate**: closed for the current scoped baseline. Saved Phase 6 artifact set (`avtx-phase6-compliance-win64/20260608-102028`) confirms pinned license hashes, vendor git pins/clean status, upstream marker pinning, and pristine-manifest verification through the canonical bridge build flow.
+- **AVTX correctness gate**: closed on the current `n6.1` parity harness run. Current strict summary is `PASS (18/18 vectors, global max delta 4.77e-7, tolerance 1e-5)` with a single global tolerance and no case-specific relaxation. `imdct-full len=4` is included in the grid; the FFmpeg reference dumper forces scalar tx dispatch (`av_force_cpu_flags(0)`) to avoid a platform-specific SIMD crash in this environment.
 
 ---
 
@@ -78,7 +83,7 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 2. Finalize the worker protocol contract: `open-analysis`, `get-tile`, `point-query`, `area-query`, `close-analysis`; if editing feedback stays in scope, add `mark-dirty-range` and `recompute-range`.
 3. Preserve the validated FFTW worker evidence and use it as the anchor for parity/reference comparisons rather than reopening the old DLL-oriented probe path.
 4. Extend the validated FFTW analysis model only where it improves the queryable contract, such as additional data modes or richer tile/view projections, without changing the canonical worker-owned store.
-5. Build an AVTX probe focused on two questions: whether `MDCT/DCT/DST` coverage materially improves planned capabilities and whether the required FFmpeg subset can be statically linked into the same exe.
+5. Keep the Phase 4 coverage, Phase 5 value, and Phase 6 compliance evidence current whenever AVTX worker surface or vendor pins change; for any scope expansion, reopen the affected gates with fresh artifacts.
 6. Preserve the canonical R5A fixture naming across FFmpeg, Audacity, and SpectrumCore comparison packs; keep `test_sine440` only as a historical alias, not as the canonical sine fixture path.
 7. Preserve the archived strict R5A parity baseline unless a concrete regression or intentional baseline roll requires a new dated archive.
 8. Keep `uos` only as probe/reference unless a later decision explicitly reopens it.
@@ -116,7 +121,7 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 
 - Transform breadth does not automatically help the core spectrogram query/edit contract.
 - The same queryable worker-side analysis store would still need to be built above AVTX.
-- No existing FPC binding or validated minimal static-link integration path exists in this repo.
+- A project-local Pascal AVTX backend and static-link integration path now exist in this repo (`SpectrumCoreAvtxBridge` plus `libavtx_bridge.a` in the worker probe build), with baseline link/ABI proof closed for the current Windows x64 path.
 - Concrete user-facing worker commands now depend on AVTX: the worker-level `aux-transform` hook exposes `MDCT/IMDCT/DCT/DST`, and `mdct-edit-preview` proves a higher-level MDCT preview/resynthesis path on the same JSON boundary.
 - The remaining AVTX value question is no longer whether it can surface in the product at all, but how far that preview/resynthesis path should be integrated into broader editing flows.
 
@@ -163,7 +168,7 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 
 1. Use the validated FFTW worker proof as the baseline artifact for parity/reference work.
 2. Extend the FFTW-backed analysis model only where it strengthens the query contract, starting with additional data modes or richer tile/view semantics.
-3. Decide whether the current AVTX `mdct-edit-preview` path should stay as a proof artifact or be promoted into a larger edit-oriented worker flow; keep the same single-worker JSON boundary and canonical FFTW spectral store.
+3. Carry the closed AVTX Phase 4/5/6 evidence forward for the current scoped workflow and pin set; if AVTX scope or vendor provenance changes, open a follow-on gate cycle with the same checklists.
 4. Carry the archived strict R5A parity baseline forward into the implementation-phase docs and tests, and avoid reopening the old heuristic-only path unless a concrete regression appears.
 5. Keep the Audacity capture-runtime policy pinned to the local reproducible donor-tree build (`3.7.8`) and retain external `3.7.7` captures only as historical evidence.
 6. Finish immutable source pinning for any additional reference binaries that later become part of the accepted floor.
