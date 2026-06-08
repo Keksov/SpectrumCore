@@ -73,8 +73,10 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 - **AVTX static-link gate**: baseline probe closure is now green on the current Windows x64 path; `SpectrumCoreFftwWorkerProbe.exe` rebuilds with the AVTX static bridge and validates without external `libfftw3f.dll` or `avtx_bridge.dll` runtime dependency.
 - **AVTX coverage gate**: closed for the current scoped worker baseline. Saved Phase 4 artifact set (`avtx-phase4-coverage-win64/20260608-104845`) confirms canonical spectral command coverage plus full AVTX auxiliary operation coverage on the same worker boundary.
 - **AVTX value gate**: closed for the current scoped editing workflow (`mdct-edit-preview` / `mdct-edit-preview-range`) with saved Phase 5 evidence in `SpectrumCore/lib/audacity/master/research/comparison/avtx-value-probe.md`. Expansion beyond this scope remains open and should be treated as a follow-on value decision.
+- **Follow-on reopen triggers (Candidate C / D)**: for the current scoped closures, open a new gate cycle if any of these change: AVTX worker-exposed command/operation surface, editing scope expansion beyond `mdct-edit-preview` / `mdct-edit-preview-range`, FFmpeg/AVTX/Audacity vendor pin or provenance-hash set, AVTX upstream marker pin, or the pristine-manifest bridge-build integrity flow.
 - **AVTX compliance gate**: closed for the current scoped baseline. Saved Phase 6 artifact set (`avtx-phase6-compliance-win64/20260608-102028`) confirms pinned license hashes, vendor git pins/clean status, upstream marker pinning, and pristine-manifest verification through the canonical bridge build flow.
 - **AVTX correctness gate**: closed on the current `n6.1` parity harness run. Current strict summary is `PASS (18/18 vectors, global max delta 4.77e-7, tolerance 1e-5)` with a single global tolerance and no case-specific relaxation. `imdct-full len=4` is included in the grid; the FFmpeg reference dumper forces scalar tx dispatch (`av_force_cpu_flags(0)`) to avoid a platform-specific SIMD crash in this environment.
+- **Audacity extraction gate (Candidate D)**: intentionally open. Current-cycle decision is to keep Audacity as reference semantics only and defer direct headless extraction/integration attempts until a narrow boundary is proven with explicit contract, dependency, and build-shape evidence.
 
 ---
 
@@ -152,7 +154,7 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 - **Phase 1**: stabilize worker protocol and canonical spectral frame representation.
 - **Phase 2**: extend the FFTW-backed spectral core from validated magnitude/tile/point/area support toward additional queryable analysis modes, while keeping the same worker-owned canonical store.
 - **Phase 3**: use Audacity and FFmpeg artifacts as parity/reference evidence.
-- **Phase 4**: add optional AVTX adapter only if transform-family breadth materially improves the planned product.
+- **Phase 4**: keep AVTX as the scoped auxiliary adapter (`aux-transform`, `mdct-edit-preview`, `mdct-edit-preview-range`) on the same worker boundary; treat any broader workflow expansion as a follow-on gated decision.
 - If FFTW static linkage proves unacceptable, the fallback should be **AVTX under the same worker/query model**, not a return to `uos` as the default path.
 
 ---
@@ -169,8 +171,10 @@ Under that question, `FFTW` is stronger than `AVTX` for the primary spectral-ana
 
 1. Use the validated FFTW worker proof as the baseline artifact for parity/reference work.
 2. Extend the FFTW-backed analysis model only where it strengthens the query contract, starting with additional data modes or richer tile/view semantics.
-3. Carry the closed AVTX Phase 4/5/6 evidence forward for the current scoped workflow and pin set; if AVTX scope or vendor provenance changes, open a follow-on gate cycle with the same checklists.
-4. Carry the archived strict R5A parity baseline forward into the implementation-phase docs and tests, and avoid reopening the old heuristic-only path unless a concrete regression appears.
-5. Keep the Audacity capture-runtime policy pinned to the local reproducible donor-tree build (`3.7.8`) and retain external `3.7.7` captures only as historical evidence.
-6. Finish immutable source pinning for any additional reference binaries that later become part of the accepted floor.
-7. Archive the final comparison decision once the saved strict `match` set, current local source provenance, and the accepted Audacity runtime policy are all documented together.
+3. Carry the closed AVTX Phase 4/5/6 evidence forward for the current scoped workflow and pin set.
+4. Reopen the AVTX follow-on gate cycle only when at least one explicit trigger occurs: worker command/operation-surface change, editing-scope expansion beyond `mdct-edit-preview` / `mdct-edit-preview-range`, vendor pin/provenance-hash change, AVTX upstream-marker pin change, or pristine-manifest integrity-flow change.
+5. Carry the archived strict R5A parity baseline forward into the implementation-phase docs and tests, and avoid reopening the old heuristic-only path unless a concrete regression appears.
+6. Keep the Audacity capture-runtime policy pinned to the local reproducible donor-tree build (`3.7.8`) and retain external `3.7.7` captures only as historical evidence.
+7. Current-cycle Track C decision: do not promote AVTX beyond the scoped `mdct-edit-preview` workflow until a new gate trigger is met.
+8. Current-cycle Track E decision: keep Audacity on a reference-only path and defer headless extraction/integration until a narrow reusable boundary is proven.
+9. Archive the final comparison decision once the saved strict `match` set, current local source provenance, and the accepted Audacity runtime policy are all documented together.
