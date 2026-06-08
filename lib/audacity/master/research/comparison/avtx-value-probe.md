@@ -96,9 +96,9 @@ Current coverage result on this workspace build:
 
 Saved coverage artifacts live under:
 
-- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-095315/phase4_payload.jsonl`
-- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-095315/phase4_worker_output.jsonl`
-- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-095315/phase4_summary.json`
+- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-104845/phase4_payload.jsonl`
+- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-104845/phase4_worker_output.jsonl`
+- `SpectrumCore/lib/build/avtx-phase4-coverage-win64/20260608-104845/phase4_summary.json`
 
 Phase 4 gate status: **CLOSED** for the current scoped worker coverage baseline.
 
@@ -245,7 +245,7 @@ Closure decision line:
 
 `Phase 5 value gate verdict: <OPEN/CLOSED> - <one-sentence reason>.`
 
-### Evidence Block - 2026-06-08 (run 20260608-094840)
+### Evidence Block - 2026-06-08 (run 20260608-104906)
 
 Run metadata:
 
@@ -253,7 +253,7 @@ Run metadata:
 2. Worker binary: `SpectrumCore/cli/build/x64/SpectrumCoreFftwWorkerProbe.exe`.
 3. Build command used: `SpectrumCore/cli/build_fftw_worker_probe_x64.bat`.
 4. Runtime command used: JSONL payload piped to `SpectrumCoreFftwWorkerProbe.exe` from `SpectrumCore/cli`.
-5. Runtime artifact path: `SpectrumCore/lib/build/avtx-phase5-value-win64/20260608-094840/`.
+5. Runtime artifact path: `SpectrumCore/lib/build/avtx-phase5-value-win64/20260608-104906/`.
 6. Toolchain note: FPC `3.3.1` (`VendorsCore/fpc/fpc-main/bin/x86_64-win64/fpc.exe`), MinGW root `c:\bin\msys64\mingw64`.
 
 Capability delta statement:
@@ -291,7 +291,7 @@ Output excerpts (selected fields):
 Determinism and runtime summary from `phase5_summary.json`:
 
 1. Repeated identical `mdct-edit-preview` requests: `exactMatch=true`, `maxPreviewDelta=0.0`, tolerance `1e-9`, `withinTolerance=true`.
-2. Runtime baseline (`open-analysis + mdct-edit-preview-range + close-analysis + quit`, 5 iterations): avg `58.9884 ms`, min `51.033 ms`, max `67.247 ms`.
+2. Runtime baseline (`open-analysis + mdct-edit-preview-range + close-analysis + quit`, 5 iterations): avg `56.939 ms`, min `48.256 ms`, max `69.414 ms`.
 
 Worker-model invariants statement:
 
