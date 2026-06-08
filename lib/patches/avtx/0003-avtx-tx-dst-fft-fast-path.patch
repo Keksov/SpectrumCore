@@ -1,0 +1,240 @@
+--- a/lib/vendor/avtx/tx/src/avtx_tx_dct.c
++++ b/lib/vendor/avtx/tx/src/avtx_tx_dct.c
+@@ -2,6 +2,7 @@
+ 
+ #include "avtx_tx_internal.h"
+ 
++#include <limits.h>
+ #include <stdlib.h>
+ 
+ typedef struct avtx_tx_complex_t {
+@@ -61,6 +62,125 @@
+     }
+ }
+ 
++static int avtx_tx_next_power_of_two(int value)
++{
++    int result = 1;
++
++    if (value <= 0) {
++        return -1;
++    }
++
++    while (result < value) {
++        if (result > (INT_MAX / 2)) {
++            return -1;
++        }
++        result <<= 1;
++    }
++
++    return result;
++}
++
++static void avtx_tx_fft_inverse_inplace(avtx_tx_complex_t* data, int length)
++{
++    int index;
++    double scale;
++
++    for (index = 0; index < length; ++index) {
++        data[index].im = -data[index].im;
++    }
++
++    avtx_tx_fft_forward_inplace(data, length);
++
++    scale = 1.0 / (double)length;
++    for (index = 0; index < length; ++index) {
++        data[index].re *= scale;
++        data[index].im = -data[index].im * scale;
++    }
++}
++
++static int avtx_tx_dft_forward_bluestein_inplace(avtx_tx_complex_t* data, int length)
++{
++    int index;
++    int conv_length;
++    avtx_tx_complex_t* kernel = NULL;
++    avtx_tx_complex_t* signal = NULL;
++
++    conv_length = avtx_tx_next_power_of_two((length * 2) - 1);
++    if (conv_length <= 0) {
++        return -1;
++    }
++
++    signal = (avtx_tx_complex_t*)calloc((size_t)conv_length, sizeof(*signal));
++    kernel = (avtx_tx_complex_t*)calloc((size_t)conv_length, sizeof(*kernel));
++    if (!signal || !kernel) {
++        free(signal);
++        free(kernel);
++        return -1;
++    }
++
++    for (index = 0; index < length; ++index) {
++        double angle = AVTX_TX_PI * ((double)index * (double)index / (double)length);
++        double chirp_re = cos(angle);
++        double chirp_im = sin(angle);
++
++        signal[index].re =
++            (data[index].re * chirp_re) +
++            (data[index].im * chirp_im);
++        signal[index].im =
++            (data[index].im * chirp_re) -
++            (data[index].re * chirp_im);
++
++        kernel[index].re = chirp_re;
++        kernel[index].im = chirp_im;
++        if (index != 0) {
++            kernel[conv_length - index].re = chirp_re;
++            kernel[conv_length - index].im = chirp_im;
++        }
++    }
++
++    avtx_tx_fft_forward_inplace(signal, conv_length);
++    avtx_tx_fft_forward_inplace(kernel, conv_length);
++
++    for (index = 0; index < conv_length; ++index) {
++        double s_re = signal[index].re;
++        double s_im = signal[index].im;
++        double k_re = kernel[index].re;
++        double k_im = kernel[index].im;
++
++        signal[index].re = (s_re * k_re) - (s_im * k_im);
++        signal[index].im = (s_re * k_im) + (s_im * k_re);
++    }
++
++    avtx_tx_fft_inverse_inplace(signal, conv_length);
++
++    for (index = 0; index < length; ++index) {
++        double angle = AVTX_TX_PI * ((double)index * (double)index / (double)length);
++        double chirp_re = cos(angle);
++        double chirp_im = sin(angle);
++
++        data[index].re =
++            (signal[index].re * chirp_re) +
++            (signal[index].im * chirp_im);
++        data[index].im =
++            (signal[index].im * chirp_re) -
++            (signal[index].re * chirp_im);
++    }
++
++    free(signal);
++    free(kernel);
++    return 0;
++}
++
++static int avtx_tx_dft_forward_inplace(avtx_tx_complex_t* data, int length)
++{
++    if (avtx_tx_is_power_of_two(length)) {
++        avtx_tx_fft_forward_inplace(data, length);
++        return 0;
++    }
++
++    return avtx_tx_dft_forward_bluestein_inplace(data, length);
++}
++
+ static int avtx_tx_dct_forward_naive_f32(const float* input, int length, float* output)
+ {
+     int coeff_index;
+@@ -155,14 +275,10 @@
+     return 0;
+ }
+ 
+-int avtx_tx_dst_forward_f32(const float* input, int length, float* output)
++static int avtx_tx_dst_forward_naive_f32(const float* input, int length, float* output)
+ {
+     int coeff_index;
+ 
+-    if (!avtx_tx_validate_transform_io(input, length, output)) {
+-        return -1;
+-    }
+-
+     for (coeff_index = 0; coeff_index < length; ++coeff_index) {
+         int sample_index;
+         double sum = 0.0;
+@@ -178,16 +294,77 @@
+     return 0;
+ }
+ 
++static int avtx_tx_dst_forward_fft_f32(const float* input, int length, float* output)
++{
++    int sample_index;
++    int coeff_index;
++    int fft_length = (length + 1) * 2;
++    avtx_tx_complex_t* signal = NULL;
++
++    signal = (avtx_tx_complex_t*)calloc((size_t)fft_length, sizeof(*signal));
++    if (!signal) {
++        return -1;
++    }
++
++    for (sample_index = 0; sample_index < length; ++sample_index) {
++        int positive_index = sample_index + 1;
++        int mirrored_index = fft_length - positive_index;
++        double value = (double)input[sample_index];
++
++        signal[positive_index].re = value;
++        signal[positive_index].im = 0.0;
++        signal[mirrored_index].re = -value;
++        signal[mirrored_index].im = 0.0;
++    }
++
++    if (avtx_tx_dft_forward_inplace(signal, fft_length) != 0) {
++        free(signal);
++        return -1;
++    }
++
++    for (coeff_index = 0; coeff_index < length; ++coeff_index) {
++        output[coeff_index] = (float)(-0.5 * signal[coeff_index + 1].im);
++    }
++
++    free(signal);
++    return 0;
++}
++
++int avtx_tx_dst_forward_f32(const float* input, int length, float* output)
++{
++    if (!avtx_tx_validate_transform_io(input, length, output)) {
++        return -1;
++    }
++
++    if (length >= 8) {
++        int status = avtx_tx_dst_forward_fft_f32(input, length, output);
++        if (status == 0) {
++            return 0;
++        }
++    }
++
++    return avtx_tx_dst_forward_naive_f32(input, length, output);
++}
++
+ int avtx_tx_dst_inverse_f32(const float* input, int length, float* output)
+ {
+     int sample_index;
+-    double scale;
++    double scale = 2.0 / (double)(length + 1);
+ 
+     if (!avtx_tx_validate_transform_io(input, length, output)) {
+         return -1;
+     }
+ 
+-    scale = 2.0 / (double)(length + 1);
++    if (length >= 8) {
++        int status = avtx_tx_dst_forward_fft_f32(input, length, output);
++        if (status == 0) {
++            for (sample_index = 0; sample_index < length; ++sample_index) {
++                output[sample_index] = (float)(scale * (double)output[sample_index]);
++            }
++            return 0;
++        }
++    }
++
+     for (sample_index = 0; sample_index < length; ++sample_index) {
+         int coeff_index;
+         double sum = 0.0;
+@@ -201,4 +378,4 @@
+     }
+ 
+     return 0;
+-}
+\ No newline at end of file
++}
+\ No newline at end of file

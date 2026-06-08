@@ -1,0 +1,360 @@
+--- a/lib/vendor/avtx/tx/src/avtx_tx_internal.h
++++ b/lib/vendor/avtx/tx/src/avtx_tx_internal.h
+@@ -5,11 +5,68 @@
+ 
+ #define AVTX_TX_PI 3.14159265358979323846
+ 
++typedef struct avtx_tx_complex_t {
++    double re;
++    double im;
++} avtx_tx_complex_t;
++
+ static inline int avtx_tx_validate_transform_io(const float* input, int count, float* output)
+ {
+     return input != 0 && output != 0 && count > 0;
+ }
+ 
++static inline int avtx_tx_is_power_of_two(int value)
++{
++    return value > 0 && ((value & (value - 1)) == 0);
++}
++
++static inline void avtx_tx_fft_forward_inplace(avtx_tx_complex_t* data, int length)
++{
++    int index;
++    int bit_reversed = 0;
++
++    for (index = 1; index < length; ++index) {
++        int bit = length >> 1;
++        while (bit_reversed & bit) {
++            bit_reversed ^= bit;
++            bit >>= 1;
++        }
++        bit_reversed ^= bit;
++
++        if (index < bit_reversed) {
++            avtx_tx_complex_t temp = data[index];
++            data[index] = data[bit_reversed];
++            data[bit_reversed] = temp;
++        }
++    }
++
++    for (int block = 2; block <= length; block <<= 1) {
++        int half = block >> 1;
++        double block_angle = -2.0 * AVTX_TX_PI / (double)block;
++
++        for (int start = 0; start < length; start += block) {
++            for (int butterfly = 0; butterfly < half; ++butterfly) {
++                int even_index = start + butterfly;
++                int odd_index = even_index + half;
++                double angle = block_angle * (double)butterfly;
++                double tw_re = cos(angle);
++                double tw_im = sin(angle);
++                double odd_re = data[odd_index].re;
++                double odd_im = data[odd_index].im;
++                double t_re = (tw_re * odd_re) - (tw_im * odd_im);
++                double t_im = (tw_re * odd_im) + (tw_im * odd_re);
++                double e_re = data[even_index].re;
++                double e_im = data[even_index].im;
++
++                data[even_index].re = e_re + t_re;
++                data[even_index].im = e_im + t_im;
++                data[odd_index].re = e_re - t_re;
++                data[odd_index].im = e_im - t_im;
++            }
++        }
++    }
++}
++
+ static inline double avtx_tx_dct_forward_term(int sample_index, int coeff_index, int length)
+ {
+     return cos((AVTX_TX_PI / (double)length) * (((double)sample_index + 0.5) * (double)coeff_index));
+
+--- a/lib/vendor/avtx/tx/src/avtx_tx_dct.c
++++ b/lib/vendor/avtx/tx/src/avtx_tx_dct.c
+@@ -5,62 +5,7 @@
+ #include <limits.h>
+ #include <stdlib.h>
+ 
+-typedef struct avtx_tx_complex_t {
+-    double re;
+-    double im;
+-} avtx_tx_complex_t;
+-
+-static int avtx_tx_is_power_of_two(int value)
+-{
+-    return value > 0 && ((value & (value - 1)) == 0);
+-}
+-
+-static void avtx_tx_fft_forward_inplace(avtx_tx_complex_t* data, int length)
+-{
+-    int index;
+-    int bit_reversed = 0;
+-
+-    for (index = 1; index < length; ++index) {
+-        int bit = length >> 1;
+-        while (bit_reversed & bit) {
+-            bit_reversed ^= bit;
+-            bit >>= 1;
+-        }
+-        bit_reversed ^= bit;
+-
+-        if (index < bit_reversed) {
+-            avtx_tx_complex_t temp = data[index];
+-            data[index] = data[bit_reversed];
+-            data[bit_reversed] = temp;
+-        }
+-    }
+-
+-    for (int block = 2; block <= length; block <<= 1) {
+-        int half = block >> 1;
+-        double block_angle = -2.0 * AVTX_TX_PI / (double)block;
+-
+-        for (int start = 0; start < length; start += block) {
+-            for (int butterfly = 0; butterfly < half; ++butterfly) {
+-                int even_index = start + butterfly;
+-                int odd_index = even_index + half;
+-                double angle = block_angle * (double)butterfly;
+-                double tw_re = cos(angle);
+-                double tw_im = sin(angle);
+-                double odd_re = data[odd_index].re;
+-                double odd_im = data[odd_index].im;
+-                double t_re = (tw_re * odd_re) - (tw_im * odd_im);
+-                double t_im = (tw_re * odd_im) + (tw_im * odd_re);
+-                double e_re = data[even_index].re;
+-                double e_im = data[even_index].im;
+-
+-                data[even_index].re = e_re + t_re;
+-                data[even_index].im = e_im + t_im;
+-                data[odd_index].re = e_re - t_re;
+-                data[odd_index].im = e_im - t_im;
+-            }
+-        }
+-    }
+-}
++static int avtx_tx_dft_forward_inplace(avtx_tx_complex_t* data, int length);
+ 
+ static int avtx_tx_next_power_of_two(int value)
+ {
+@@ -98,10 +43,60 @@
+     }
+ }
+ 
++static int avtx_tx_dft_forward_even_inplace(avtx_tx_complex_t* data, int length)
++{
++    int index;
++    int half_length = length / 2;
++    avtx_tx_complex_t* even = NULL;
++    avtx_tx_complex_t* odd = NULL;
++
++    even = (avtx_tx_complex_t*)malloc((size_t)half_length * sizeof(*even));
++    odd = (avtx_tx_complex_t*)malloc((size_t)half_length * sizeof(*odd));
++    if (!even || !odd) {
++        free(even);
++        free(odd);
++        return -1;
++    }
++
++    for (index = 0; index < half_length; ++index) {
++        even[index] = data[index * 2];
++        odd[index] = data[(index * 2) + 1];
++    }
++
++    if ((avtx_tx_dft_forward_inplace(even, half_length) != 0) ||
++        (avtx_tx_dft_forward_inplace(odd, half_length) != 0)) {
++        free(even);
++        free(odd);
++        return -1;
++    }
++
++    for (index = 0; index < half_length; ++index) {
++        double angle = (-2.0 * AVTX_TX_PI * (double)index) / (double)length;
++        double tw_re = cos(angle);
++        double tw_im = sin(angle);
++        double odd_re = odd[index].re;
++        double odd_im = odd[index].im;
++        double t_re = (tw_re * odd_re) - (tw_im * odd_im);
++        double t_im = (tw_re * odd_im) + (tw_im * odd_re);
++        double e_re = even[index].re;
++        double e_im = even[index].im;
++
++        data[index].re = e_re + t_re;
++        data[index].im = e_im + t_im;
++        data[index + half_length].re = e_re - t_re;
++        data[index + half_length].im = e_im - t_im;
++    }
++
++    free(even);
++    free(odd);
++    return 0;
++}
++
+ static int avtx_tx_dft_forward_bluestein_inplace(avtx_tx_complex_t* data, int length)
+ {
+     int index;
+     int conv_length;
++    avtx_tx_complex_t* chirp = NULL;
+     avtx_tx_complex_t* kernel = NULL;
+     avtx_tx_complex_t* signal = NULL;
+ 
+@@ -112,29 +107,31 @@
+ 
+     signal = (avtx_tx_complex_t*)calloc((size_t)conv_length, sizeof(*signal));
+     kernel = (avtx_tx_complex_t*)calloc((size_t)conv_length, sizeof(*kernel));
+-    if (!signal || !kernel) {
++    chirp = (avtx_tx_complex_t*)malloc((size_t)length * sizeof(*chirp));
++    if (!signal || !kernel || !chirp) {
+         free(signal);
+         free(kernel);
++        free(chirp);
+         return -1;
+     }
+ 
+     for (index = 0; index < length; ++index) {
+         double angle = AVTX_TX_PI * ((double)index * (double)index / (double)length);
+-        double chirp_re = cos(angle);
+-        double chirp_im = sin(angle);
++        chirp[index].re = cos(angle);
++        chirp[index].im = sin(angle);
+ 
+         signal[index].re =
+-            (data[index].re * chirp_re) +
+-            (data[index].im * chirp_im);
++            (data[index].re * chirp[index].re) +
++            (data[index].im * chirp[index].im);
+         signal[index].im =
+-            (data[index].im * chirp_re) -
+-            (data[index].re * chirp_im);
++            (data[index].im * chirp[index].re) -
++            (data[index].re * chirp[index].im);
+ 
+-        kernel[index].re = chirp_re;
+-        kernel[index].im = chirp_im;
++        kernel[index].re = chirp[index].re;
++        kernel[index].im = chirp[index].im;
+         if (index != 0) {
+-            kernel[conv_length - index].re = chirp_re;
+-            kernel[conv_length - index].im = chirp_im;
++            kernel[conv_length - index].re = chirp[index].re;
++            kernel[conv_length - index].im = chirp[index].im;
+         }
+     }
+ 
+@@ -154,20 +151,17 @@
+     avtx_tx_fft_inverse_inplace(signal, conv_length);
+ 
+     for (index = 0; index < length; ++index) {
+-        double angle = AVTX_TX_PI * ((double)index * (double)index / (double)length);
+-        double chirp_re = cos(angle);
+-        double chirp_im = sin(angle);
+-
+         data[index].re =
+-            (signal[index].re * chirp_re) +
+-            (signal[index].im * chirp_im);
++            (signal[index].re * chirp[index].re) +
++            (signal[index].im * chirp[index].im);
+         data[index].im =
+-            (signal[index].im * chirp_re) -
+-            (signal[index].re * chirp_im);
++            (signal[index].im * chirp[index].re) -
++            (signal[index].re * chirp[index].im);
+     }
+ 
+     free(signal);
+     free(kernel);
++    free(chirp);
+     return 0;
+ }
+ 
+@@ -178,6 +172,10 @@
+         return 0;
+     }
+ 
++    if ((length % 2) == 0) {
++        return avtx_tx_dft_forward_even_inplace(data, length);
++    }
++
+     return avtx_tx_dft_forward_bluestein_inplace(data, length);
+ }
+ 
+@@ -378,4 +376,4 @@
+     }
+ 
+     return 0;
+-}
+\ No newline at end of file
++}
+
+--- a/lib/vendor/avtx/tx/src/avtx_tx_mdct.c
++++ b/lib/vendor/avtx/tx/src/avtx_tx_mdct.c
+@@ -4,63 +4,6 @@
+ 
+ #include <stdlib.h>
+ 
+-typedef struct avtx_tx_complex_t {
+-    double re;
+-    double im;
+-} avtx_tx_complex_t;
+-
+-static int avtx_tx_is_power_of_two(int value)
+-{
+-    return value > 0 && ((value & (value - 1)) == 0);
+-}
+-
+-static void avtx_tx_fft_forward_inplace(avtx_tx_complex_t* data, int length)
+-{
+-    int index;
+-    int bit_reversed = 0;
+-
+-    for (index = 1; index < length; ++index) {
+-        int bit = length >> 1;
+-        while (bit_reversed & bit) {
+-            bit_reversed ^= bit;
+-            bit >>= 1;
+-        }
+-        bit_reversed ^= bit;
+-
+-        if (index < bit_reversed) {
+-            avtx_tx_complex_t temp = data[index];
+-            data[index] = data[bit_reversed];
+-            data[bit_reversed] = temp;
+-        }
+-    }
+-
+-    for (int block = 2; block <= length; block <<= 1) {
+-        int half = block >> 1;
+-        double block_angle = -2.0 * AVTX_TX_PI / (double)block;
+-
+-        for (int start = 0; start < length; start += block) {
+-            for (int butterfly = 0; butterfly < half; ++butterfly) {
+-                int even_index = start + butterfly;
+-                int odd_index = even_index + half;
+-                double angle = block_angle * (double)butterfly;
+-                double tw_re = cos(angle);
+-                double tw_im = sin(angle);
+-                double odd_re = data[odd_index].re;
+-                double odd_im = data[odd_index].im;
+-                double t_re = (tw_re * odd_re) - (tw_im * odd_im);
+-                double t_im = (tw_re * odd_im) + (tw_im * odd_re);
+-                double e_re = data[even_index].re;
+-                double e_im = data[even_index].im;
+-
+-                data[even_index].re = e_re + t_re;
+-                data[even_index].im = e_im + t_im;
+-                data[odd_index].re = e_re - t_re;
+-                data[odd_index].im = e_im - t_im;
+-            }
+-        }
+-    }
+-}
+-
+ static int avtx_tx_mdct_forward_naive_f32(const float* input, int coeff_count, float* output)
+ {
+     int coeff_index;
+@@ -281,4 +224,4 @@
+     }
+ 
+     return avtx_tx_mdct_inverse_full_naive_f32(input, coeff_count, output);
+-}
+\ No newline at end of file
++}

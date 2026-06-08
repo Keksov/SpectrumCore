@@ -1,0 +1,5 @@
+# SHA256|repo-relative-path
+# Baseline is the pristine vendor tx source state before applying lib/patches/avtx/*.patch.
+ed2a29dc42594782fb8ff83d96ee5608a8f67c0a8a5715c0df8a9ee39061fbf0|lib/vendor/avtx/tx/src/avtx_tx_internal.h
+770659fbe3dc9ce06e2a460fa0e2448009f7ca1608f2d8a26b88e0354a6fa128|lib/vendor/avtx/tx/src/avtx_tx_dct.c
+4e0b392309401be30aff6b57bccda4aad349ce4a75852a17206d551853a2a7c5|lib/vendor/avtx/tx/src/avtx_tx_mdct.c

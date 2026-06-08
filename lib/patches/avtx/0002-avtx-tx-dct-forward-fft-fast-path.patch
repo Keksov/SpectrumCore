@@ -1,0 +1,142 @@
+--- a/lib/vendor/avtx/tx/src/avtx_tx_dct.c
++++ b/lib/vendor/avtx/tx/src/avtx_tx_dct.c
+@@ -2,14 +2,69 @@
+ 
+ #include "avtx_tx_internal.h"
+ 
+-int avtx_tx_dct_forward_f32(const float* input, int length, float* output)
++#include <stdlib.h>
++
++typedef struct avtx_tx_complex_t {
++    double re;
++    double im;
++} avtx_tx_complex_t;
++
++static int avtx_tx_is_power_of_two(int value)
+ {
+-    int coeff_index;
++    return value > 0 && ((value & (value - 1)) == 0);
++}
+ 
+-    if (!avtx_tx_validate_transform_io(input, length, output)) {
+-        return -1;
++static void avtx_tx_fft_forward_inplace(avtx_tx_complex_t* data, int length)
++{
++    int index;
++    int bit_reversed = 0;
++
++    for (index = 1; index < length; ++index) {
++        int bit = length >> 1;
++        while (bit_reversed & bit) {
++            bit_reversed ^= bit;
++            bit >>= 1;
++        }
++        bit_reversed ^= bit;
++
++        if (index < bit_reversed) {
++            avtx_tx_complex_t temp = data[index];
++            data[index] = data[bit_reversed];
++            data[bit_reversed] = temp;
++        }
+     }
+ 
++    for (int block = 2; block <= length; block <<= 1) {
++        int half = block >> 1;
++        double block_angle = -2.0 * AVTX_TX_PI / (double)block;
++
++        for (int start = 0; start < length; start += block) {
++            for (int butterfly = 0; butterfly < half; ++butterfly) {
++                int even_index = start + butterfly;
++                int odd_index = even_index + half;
++                double angle = block_angle * (double)butterfly;
++                double tw_re = cos(angle);
++                double tw_im = sin(angle);
++                double odd_re = data[odd_index].re;
++                double odd_im = data[odd_index].im;
++                double t_re = (tw_re * odd_re) - (tw_im * odd_im);
++                double t_im = (tw_re * odd_im) + (tw_im * odd_re);
++                double e_re = data[even_index].re;
++                double e_im = data[even_index].im;
++
++                data[even_index].re = e_re + t_re;
++                data[even_index].im = e_im + t_im;
++                data[odd_index].re = e_re - t_re;
++                data[odd_index].im = e_im - t_im;
++            }
++        }
++    }
++}
++
++static int avtx_tx_dct_forward_naive_f32(const float* input, int length, float* output)
++{
++    int coeff_index;
++
+     for (coeff_index = 0; coeff_index < length; ++coeff_index) {
+         int sample_index;
+         double sum = 0.0;
+@@ -25,6 +80,58 @@
+     return 0;
+ }
+ 
++static int avtx_tx_dct_forward_fft_f32(const float* input, int length, float* output)
++{
++    int coeff_index;
++    int fft_length = length * 2;
++    avtx_tx_complex_t* spectrum = NULL;
++
++    spectrum = (avtx_tx_complex_t*)malloc((size_t)fft_length * sizeof(*spectrum));
++    if (!spectrum) {
++        return -1;
++    }
++
++    for (int sample_index = 0; sample_index < length; ++sample_index) {
++        double value = (double)input[sample_index];
++        spectrum[sample_index].re = value;
++        spectrum[sample_index].im = 0.0;
++        spectrum[fft_length - 1 - sample_index].re = value;
++        spectrum[fft_length - 1 - sample_index].im = 0.0;
++    }
++
++    avtx_tx_fft_forward_inplace(spectrum, fft_length);
++
++    for (coeff_index = 0; coeff_index < length; ++coeff_index) {
++        double phase = (AVTX_TX_PI / (2.0 * (double)length)) * (double)coeff_index;
++        double tw_re = cos(phase);
++        double tw_im = -sin(phase);
++        double rotated =
++            (spectrum[coeff_index].re * tw_re) -
++            (spectrum[coeff_index].im * tw_im);
++
++        output[coeff_index] = (float)(0.5 * rotated);
++    }
++
++    free(spectrum);
++    return 0;
++}
++
++int avtx_tx_dct_forward_f32(const float* input, int length, float* output)
++{
++    if (!avtx_tx_validate_transform_io(input, length, output)) {
++        return -1;
++    }
++
++    if (avtx_tx_is_power_of_two(length)) {
++        int status = avtx_tx_dct_forward_fft_f32(input, length, output);
++        if (status == 0) {
++            return 0;
++        }
++    }
++
++    return avtx_tx_dct_forward_naive_f32(input, length, output);
++}
++
+ int avtx_tx_dct_inverse_f32(const float* input, int length, float* output)
+ {
+     int sample_index;
+@@ -94,4 +201,4 @@
+     }
+ 
+     return 0;
+-}
++}
+\ No newline at end of file
