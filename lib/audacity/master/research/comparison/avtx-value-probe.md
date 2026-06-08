@@ -125,6 +125,10 @@ Saved compliance artifacts live under:
 
 Phase 6 gate status: **CLOSED** for the current scoped compliance baseline.
 
+### Cross-phase consistency (Phase 6 window)
+
+The Phase 4 (`20260608-104845`) and Phase 5 (`20260608-104906`) snapshots were refreshed after this Phase 6 capture (`20260608-102028`). The earlier Phase 6 window stays authoritative without a re-shoot because every compliance input is unchanged since that capture: the FFmpeg and Audacity git pins (and their clean status), the pinned license/provenance hashes, the AVTX subset upstream marker (`FFmpeg n6.1`), and the pristine-manifest bridge build flow. Phase 6 is re-shot only when one of those compliance inputs changes; the later Phase 4/5 refresh did not touch any of them. The consolidated gate ledger is recorded in `gate-consolidation-status-2026-06-08.md`.
+
 ## What Counts As Value
 
 AVTX passes this probe only if both conditions are met:
