@@ -6,6 +6,73 @@ Does `FFmpeg/libavutil AVTX` materially improve `SpectrumCore` beyond what an `F
 
 This probe is intentionally narrow. It does **not** ask whether AVTX is a good transform library in general. It asks whether its broader transform-family surface changes the shipped product enough to justify a second backend path.
 
+## Phase 0 Identity Gate (2026-06-07)
+
+Resolved scope for this probe:
+
+1. The current in-repo AVTX path is a **project-local subset** under `SpectrumCore\lib\vendor\avtx\tx` plus a local bridge under `SpectrumCore\lib\vendor\avtx\bridge`.
+2. This subset is pinned to FFmpeg `n6.1` **semantics and naming** (`tx.h`-aligned) but is **not** a verbatim `libavutil/tx` import.
+3. In this document, "technical reuse" means worker-level reuse of this in-repo subset/bridge path, not direct binary-level reuse of upstream FFmpeg objects.
+4. If the project switches Candidate C to direct upstream `libavutil/tx` linkage, reopen licensing/provenance and static-link gates as a new decision branch.
+
+Phase 0 verdict for the current path: **CLOSED**.
+
+Entry condition for Phase 1 parity work: compare the in-repo subset outputs against a real FFmpeg `tx` reference implementation using the current upstream pin in `vendor/avtx/tx/UPSTREAM.md` (default `n6.1` unless that pin is intentionally updated).
+
+## Phase 1 Correctness Snapshot (2026-06-07)
+
+Current parity harness entrypoints:
+
+- `SpectrumCore/lib/run_avtx_ffmpeg_tx_parity_win64.bat`
+- `SpectrumCore/lib/run_avtx_ffmpeg_tx_parity_win64.ps1`
+
+Current result on this workspace build:
+
+1. Full parity now passes on the complete `len=4/8/16` grid for all transform cases (`dct-forward`, `dst-forward`, `dst-inverse`, `mdct-forward`, `imdct-half`, `imdct-full`).
+2. Current strict summary is `PASS (18/18 vectors, global max delta 4.77e-7, tolerance 1e-5)`.
+3. No case-specific tolerance was introduced; parity remains on the single global tolerance (`1e-5`).
+4. `imdct-half` mismatch was closed after fixing the AVTX inverse-half indexing semantics in the bridge source and rebuilding `libavtx_bridge.a`.
+5. `imdct-full len=4` was restored (no longer excluded). In this environment, FFmpeg SIMD path can segfault there; the reference dumper now forces scalar tx dispatch via `av_force_cpu_flags(0)` for stable deterministic comparison runs.
+6. Debugger availability is confirmed and documented for this branch: `C:\bin\msys64\usr\bin\gdb.exe`.
+7. Captured `gdb` backtrace for the prior `imdct-full len=4` crash points to FFmpeg SIMD route (`ff_tx_fft2_float_sse3 -> ff_tx_mdct_inv_float_c -> ff_tx_mdct_inv_full_float_c`).
+
+Saved runner outputs live under:
+
+- `SpectrumCore/lib/build/avtx-ffmpeg-tx-parity-win64/ffmpeg_tx_vectors.tsv`
+- `SpectrumCore/lib/build/avtx-ffmpeg-tx-parity-win64/avtx_bridge_vectors.tsv`
+
+Phase 1 gate verdict for the current build: **CLOSED** (strict parity achieved on the full planned case grid without tolerance relaxation).
+
+## Phase 2 Performance Snapshot (2026-06-08)
+
+Current performance harness entrypoints:
+
+- `SpectrumCore/lib/run_avtx_phase2_perf_win64.bat`
+- `SpectrumCore/lib/run_avtx_phase2_perf_win64.ps1`
+
+Current result on this workspace build:
+
+1. `MDCT/IMDCT`, `DCT`, and `DST` kernels use FFT-based fast paths with fallback to the previous naive implementations.
+2. `DST` fast path remains based on a non-power-of-two DFT route, now with an additional even-length decomposition before Bluestein plus chirp reuse in the local DFT helper, reducing constant-factor cost while preserving strict parity.
+3. Correctness stayed green after optimization: parity remains `PASS (18/18 vectors, global max delta 4.77e-7, tolerance 1e-5)`.
+4. Current growth classification is now uniform for both APIs:
+	- `dct-forward`, `dst-forward`, `dst-inverse`, `mdct-forward`, `imdct-half`, `imdct-full`: **O(N log N)-like** for both `direct` and `execute`.
+5. At `len=2048`, direct-call timing is now approximately:
+	- `dct-forward`: `609197.66 ns/call`
+	- `dst-forward`: `7304718.75 ns/call`
+	- `dst-inverse`: `7249043.75 ns/call`
+	- `mdct-forward`: `677811.72 ns/call`
+	- `imdct-half`: `664795.31 ns/call`
+	- `imdct-full`: `635073.44 ns/call`
+6. Execute-vs-direct overhead at `len=2048` remains close to `1.0x` (`0.99x..1.07x`), so bridge dispatch is still not the dominant cost.
+
+Saved runner outputs live under:
+
+- `SpectrumCore/lib/build/avtx-phase2-perf-win64/avtx_bridge_perf.tsv`
+- `SpectrumCore/lib/build/avtx-phase2-perf-win64/avtx_bridge_perf_summary.json`
+
+Phase 2 gate status: **CLOSED** (all planned transform families now show `O(N log N)-like` growth with strict parity preserved).
+
 ## What Counts As Value
 
 AVTX passes this probe only if both conditions are met:
