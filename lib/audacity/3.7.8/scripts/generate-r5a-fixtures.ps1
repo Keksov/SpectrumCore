@@ -1,5 +1,6 @@
 param(
-    [string]$OutputDir = ''
+    [string]$OutputDir = '',
+    [string]$FfmpegExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,12 +11,20 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 }
 $OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
 
+if ([string]::IsNullOrWhiteSpace($FfmpegExe)) {
+    $FfmpegExe = Join-Path $WorkspaceRoot 'SpectrumCore\lib\build\ffmpeg-win64\install\bin\ffmpeg.exe'
+}
+$FfmpegExe = [System.IO.Path]::GetFullPath($FfmpegExe)
+if (-not (Test-Path $FfmpegExe)) {
+    throw "Local ffmpeg.exe not found: $FfmpegExe"
+}
+
 function Invoke-Ffmpeg {
     param(
         [string[]]$Arguments
     )
 
-    & ffmpeg -hide_banner -loglevel error -y @Arguments
+    & $script:FfmpegExe -hide_banner -loglevel error -y @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "ffmpeg exited with code ${LASTEXITCODE}: $($Arguments -join ' ')"
     }
@@ -23,13 +32,18 @@ function Invoke-Ffmpeg {
 
 $null = New-Item -ItemType Directory -Path $OutputDir -Force
 
-$anchorFixture = Join-Path $OutputDir 'test_sine440.wav'
-if (-not (Test-Path $anchorFixture)) {
-    throw "Missing anchor fixture: $anchorFixture"
-}
-
 $sine440 = Join-Path $OutputDir 'sine440_1s_mono_44k.wav'
-Copy-Item -LiteralPath $anchorFixture -Destination $sine440 -Force
+Invoke-Ffmpeg @(
+    '-f', 'lavfi',
+    '-i', 'sine=frequency=440:sample_rate=44100:duration=1',
+    '-ar', '44100',
+    '-ac', '1',
+    '-c:a', 'pcm_s16le',
+    $sine440
+)
+
+$legacySineAlias = Join-Path $OutputDir 'test_sine440.wav'
+Copy-Item -LiteralPath $sine440 -Destination $legacySineAlias -Force
 
 $multitone = Join-Path $OutputDir 'multitone_440_880_1760_2s.wav'
 Invoke-Ffmpeg @(
@@ -47,7 +61,7 @@ Invoke-Ffmpeg @(
 $chirp = Join-Path $OutputDir 'chirp_20_8000_3s.wav'
 Invoke-Ffmpeg @(
     '-f', 'lavfi',
-    '-i', 'aevalsrc=0.8*sin(2*PI*(20*3/log(400))*(pow(400\,t/3)-1)):s=44100:d=3',
+    '-i', 'aevalsrc=0.8*sin(2*PI*(20*3/log(400))*(exp(log(400)*t/3)-1)):s=44100:d=3',
     '-ar', '44100',
     '-ac', '1',
     '-c:a', 'pcm_s16le',
@@ -57,7 +71,7 @@ Invoke-Ffmpeg @(
 $impulseTrain = Join-Path $OutputDir 'impulse_train_2s.wav'
 Invoke-Ffmpeg @(
     '-f', 'lavfi',
-    '-i', 'aevalsrc=if(eq(mod(n\,22050)\,0)\,0.95\,0):s=44100:d=2',
+    '-i', 'aevalsrc=if(eq(mod(n\\,22050)\\,0)\\,0.95\\,0):s=44100:d=2',
     '-ar', '44100',
     '-ac', '1',
     '-c:a', 'pcm_s16le',
@@ -91,7 +105,7 @@ Invoke-Ffmpeg @(
 $transientBurst = Join-Path $OutputDir 'transient_burst_reassignment_2s.wav'
 Invoke-Ffmpeg @(
     '-f', 'lavfi',
-    '-i', 'aevalsrc=(if(lt(mod(t\,0.5)\,0.03)\,1\,0))*(0.4*sin(2*PI*700*t)+0.3*sin(2*PI*1700*t)+0.2*sin(2*PI*3500*t)):s=44100:d=2',
+    '-i', 'aevalsrc=(if(lt(mod(t\\,0.5)\\,0.03)\\,1\\,0))*(0.4*sin(2*PI*700*t)+0.3*sin(2*PI*1700*t)+0.2*sin(2*PI*3500*t)):s=44100:d=2',
     '-ar', '44100',
     '-ac', '1',
     '-c:a', 'pcm_s16le',
