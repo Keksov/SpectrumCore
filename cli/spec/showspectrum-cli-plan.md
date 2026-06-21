@@ -191,7 +191,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 0 — Resumable scaffolding & acceptance harness
 
-- [ ] **S0.1 — Ledger & status protocol.**
+- [x] **S0.1 — Ledger & status protocol.**
   - Actions: ensure [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
     exists and validates; confirm the resume/report protocol (§1) is followed by a dry run
     (read ledger, print the computed "next step").

@@ -5,7 +5,7 @@
   "title": "SpectrumCore CLI Compute Core — showspectrumpic Parity",
   "status": "active",
   "createdAt": "2026-06-09",
-  "updatedAt": "2026-06-09",
+  "updatedAt": "2026-06-21",
   "decisions": {
     "D1_computeRenderBoundary": "matrix-canonical+optional-palette-rgb",
     "D2_parityPrecedence": "both-ffmpeg-and-audacity-per-mode-tolerances",
@@ -37,14 +37,18 @@
       "id": "S0.1",
       "phase": 0,
       "title": "Ledger & status protocol",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": [],
-      "artifacts": ["cli/spec/showspectrum-cli-progress.json", "cli/spec/showspectrum-cli-plan.md"],
+      "artifacts": ["cli/spec/showspectrum-cli-progress.json", "cli/spec/showspectrum-cli-plan.md", "cli/scripts/run-parity-tests.ps1"],
       "verify": "run-parity-tests.ps1 -Suite ledger returns 0 and prints next actionable step",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-21T15:39:38Z",
+      "finishedAt": "2026-06-21T15:39:38Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "cli/scripts/run-parity-tests.ps1 -Suite ledger -> exit 0 (4/4 validations)",
+        "results: cli/tmp/parity/20260621-183901/ (summary.txt, results.json)",
+        "computed next actionable step printed: [S0.1] Ledger & status protocol"
+      ]
     },
     {
       "id": "S0.2",
@@ -295,6 +299,7 @@
     }
   ],
   "log": [
-    { "ts": "2026-06-09", "step": "-", "event": "created", "note": "Plan + ledger authored from locked Q&A decisions and verified baseline inventory." }
+    { "ts": "2026-06-09", "step": "-", "event": "created", "note": "Plan + ledger authored from locked Q&A decisions and verified baseline inventory." },
+    { "ts": "2026-06-21T15:39:38Z", "step": "S0.1", "event": "done", "note": "Created cli/scripts/run-parity-tests.ps1 with the ledger suite; -Suite ledger validates shape + acyclic DAG and prints next actionable step, exit 0." }
   ]
 }
