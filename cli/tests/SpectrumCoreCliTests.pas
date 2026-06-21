@@ -49,6 +49,7 @@ end;
 
 var
   Cfg: TSpectrumAnalysisConfig;
+  Cfg2: TSpectrumAnalysisConfig;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -93,6 +94,18 @@ begin
     'unit magnitude -> normalized 1.0 at ceiling');
   CheckNear(0.0, MagnitudeToConfiguredNormalized(Cfg, 0.0), 1e-5,
     'silence -> normalized 0.0 at floor');
+
+  { S1.3 projection identities (single source of truth) }
+  CheckNear(0.5, MagnitudeToConfiguredNormalized(Cfg, 1e-3), 1e-3,
+    '-60 dB magnitude -> normalized 0.5 (mid dynamic range)');
+  Cfg2 := Cfg;
+  Cfg2.Gain := 2.0;
+  CheckNear(6.0206,
+    MagnitudeToConfiguredDb(Cfg2, 0.1) - MagnitudeToConfiguredDb(Cfg, 0.1),
+    1e-2, 'doubling gain adds ~6.02 dB');
+  CheckNear(MagnitudeToConfiguredNormalized(Cfg, 0.01),
+    MagnitudeToConfiguredDisplayNormalized(Cfg, 44100, 2048, 1000.0, 0.01),
+    1e-6, 'display-normalized == normalized when frequencyGain=0');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));

@@ -51,30 +51,14 @@ function StftCompute(ASamples: PSingle; ASampleCount: Int64;
 { Free heap data in result }
 procedure StftFreeResult(var AResult: TStftResult);
 
-{ Convert linear magnitude to dB.
-  Floor: floor dB value (magnitudes below 10^(floor/20) map to floor). }
-function MagToDb(AMag: Single; AFloor: Single): Single; inline;
-
-{ Normalize TStftResult.Data in-place to [0..1] using db scale.
-  ADbFloor: dB floor (e.g. -120). ADbCeil: dB ceiling (e.g. 0).
-  After this call, Data values are in [0..1]. }
-procedure StftNormalizeDb(var AResult: TStftResult;
-  ADbFloor: Single; ADbCeil: Single);
+{ NOTE (S1.3): the dB/normalize projection helpers (MagToDb, StftNormalizeDb)
+  were removed from this unit. Magnitude->dB/normalized/scale projection now lives
+  in exactly one place — SpectrumCoreAnalysisConfig (RawMagnitudeToDb,
+  MagnitudeToConfigured*). This standalone STFT engine is legacy: the canonical
+  compute path for both the one-shot CLI and the JSON worker is the FFTW core
+  (SpectrumCoreFftwAnalysis); no entrypoint uses this unit anymore. }
 
 implementation
-
-function MagToDb(AMag: Single; AFloor: Single): Single;
-const
-  LOG20 = 8.68588963806503655302; { 20 / ln(10) }
-begin
-  if AMag < 1e-12 then
-    Result := AFloor
-  else
-  begin
-    Result := LOG20 * Ln(AMag);
-    if Result < AFloor then Result := AFloor;
-  end;
-end;
 
 function StftCompute(ASamples: PSingle; ASampleCount: Int64;
   const AParams: TStftParams): TStftResult;
@@ -177,28 +161,6 @@ begin
   end;
   SetLength(AResult.Frames, 0);
   AResult.FrameCount := 0;
-end;
-
-procedure StftNormalizeDb(var AResult: TStftResult;
-  ADbFloor: Single; ADbCeil: Single);
-var
-  Total: Int64;
-  i:     Int64;
-  v:     Single;
-  Range: Single;
-begin
-  Range := ADbCeil - ADbFloor;
-  if Range <= 0 then Exit;
-
-  Total := Int64(AResult.FrameCount) * AResult.SpectrumSize;
-  for i := 0 to Total - 1 do
-  begin
-    v := MagToDb(AResult.Data[i], ADbFloor);
-    v := (v - ADbFloor) / Range;
-    if v < 0.0 then v := 0.0;
-    if v > 1.0 then v := 1.0;
-    AResult.Data[i] := v;
-  end;
 end;
 
 end.

@@ -109,14 +109,20 @@
       "id": "S1.3",
       "phase": 1,
       "title": "Single projection source of truth",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S1.2"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/core/SpectrumCoreStft.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/scripts/run-parity-tests.ps1"],
       "verify": "unit (projection identities) + golden (worker tile vs one-shot frame agree) + contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-21T21:06:52Z",
+      "finishedAt": "2026-06-21T21:16:32Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Projection is single-source in SpectrumCoreAnalysisConfig (RawMagnitudeToDb, MagnitudeToConfigured{Db,Normalized,DisplayDb,DisplayNormalized}); consumed identically by the one-shot CLI and by the worker via TFftwAnalysis.PointQuery/AreaQuery/get-tile.",
+        "Removed the duplicate projection math (MagToDb, StftNormalizeDb) from the now-legacy SpectrumCoreStft; that unit is no longer referenced by any entrypoint.",
+        "Added projection-identity unit tests (-60 dB -> normalized 0.5; doubling gain -> +6.02 dB; display-normalized == normalized when frequencyGain=0).",
+        "Cross-check (contract suite): worker get-tile (raw magnitude, fscale=lin, full bins) == one-shot --scale linear frames on sine440 at frames 0/42/82 with max diff 0.0 (bit-exact) -> the two entrypoints share one compute core.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: ledger 4/4, unit 26/26, golden 3/3, contract 11/11; both build scripts succeed."
+      ]
     },
     {
       "id": "S2.1",
@@ -319,6 +325,7 @@
     { "ts": "2026-06-21T15:39:38Z", "step": "S0.1", "event": "done", "note": "Created cli/scripts/run-parity-tests.ps1 with the ledger suite; -Suite ledger validates shape + acyclic DAG and prints next actionable step, exit 0." },
     { "ts": "2026-06-21T15:49:42Z", "step": "S0.2", "event": "done", "note": "Acceptance harness skeleton: added unit/golden/structural/contract suites + parity-matrix/tolerances + cli/tests unit test + tracked fixtures. -Suite all exit 0 (unit 11/11, contract 8/8 vs unchanged worker, golden cases skipped pending S1.2 bootstrap)." },
     { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." },
-    { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." }
+    { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." },
+    { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." }
   ]
 }

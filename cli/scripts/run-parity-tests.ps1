@@ -282,6 +282,49 @@ function Invoke-ContractSuite {
             $gt = [ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 10; frameCount = 2; viewBinCount = 16 }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $gt) 'get-tile' @('frames','binFrequenciesHz','binCount') $fail
 
+            # --- S1.3 cross-check: worker get-tile (raw magnitude, lin/full bins) == one-shot --scale linear frames.
+            #     Proves the one-shot and the worker share one compute core (analysis 'c1' is open on the
+            #     same fixture/window/hop with default fscale=lin, data=magnitude, range [0,Nyquist]). ---
+            $osExe = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+            & (Join-Path $CliDir 'build_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) {
+                $total++; $fail.Add('crosscheck: one-shot build failed')
+            } elseif (-not (Test-Path -LiteralPath $osExe)) {
+                $total++; $fail.Add('crosscheck: one-shot exe missing')
+            } else {
+                $osOut = & $osExe --input $abs --window 2048 --hop 512 --scale linear 2>$null
+                $osFrames = @{}
+                foreach ($ln in $osOut) {
+                    if ($ln -match '"type":"frame"') {
+                        $o = $ln | ConvertFrom-Json
+                        $osFrames[[int]$o.frameIndex] = $o.bins
+                    }
+                }
+                $osCount = $osFrames.Count
+                if ($osCount -lt 1) {
+                    $total++; $fail.Add('crosscheck: no one-shot frames parsed')
+                } else {
+                    foreach ($k in @(0, [int]($osCount / 2), ($osCount - 1))) {
+                        $total++
+                        $tile = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = $k; frameCount = 1 })
+                        if (($null -eq $tile) -or (-not $tile.ok)) { $fail.Add("crosscheck frame ${k}: tile error"); continue }
+                        $wb = @($tile.frames)[0].bins
+                        $ob = $osFrames[$k]
+                        if ($wb.Count -ne $ob.Count) { $fail.Add("crosscheck frame ${k}: bin count $($wb.Count) vs $($ob.Count)"); continue }
+                        $maxd = 0.0
+                        for ($bi = 0; $bi -lt $wb.Count; $bi++) {
+                            $d = [math]::Abs([double]$wb[$bi] - [double]$ob[$bi])
+                            if ($d -gt $maxd) { $maxd = $d }
+                        }
+                        if ($maxd -gt 1e-4) {
+                            $fail.Add("crosscheck frame ${k}: worker tile vs one-shot max diff $maxd > 1e-4")
+                        } else {
+                            Write-Host ("  crosscheck frame {0}: worker get-tile == one-shot frame (max diff {1:e2})" -f $k, $maxd)
+                        }
+                    }
+                }
+            }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 

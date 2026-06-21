@@ -235,7 +235,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     `contract` suite still green (worker untouched).
   - DependsOn: S1.1.
 
-- [ ] **S1.3 — Single projection source of truth.**
+- [x] **S1.3 — Single projection source of truth.**
   - Actions: ensure dB/normalize/scale/saturation projection is computed in exactly one
     place (config helpers) and consumed identically by worker `get-tile`/`point-query` and
     the one-shot CLI. Remove any duplicate projection math.
