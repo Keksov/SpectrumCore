@@ -72,14 +72,19 @@
       "id": "S1.1",
       "phase": 1,
       "title": "Extend config superset (additive)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S0.2"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/tests/SpectrumCoreCliTests.pas"],
       "verify": "unit suite (defaults==prior, parse/name round-trip); both build scripts succeed",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-21T20:54:04Z",
+      "finishedAt": "2026-06-21T20:54:04Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Added TAnalysisIntensityScale (lin/sqrt/cbrt/log/4thrt/5thrt), TAnalysisChannelMode (combined/separate), Saturation field, widened TAnalysisWindowFunc to the 21-window ffmpeg parity set; name/parse/normalize coverage + defaults reproducing prior behaviour (IntensityScale=log, Saturation=1.0, ChannelMode=combined).",
+        "BuildAnalysisWindowLut now raises for not-yet-implemented windows (LUTs land in S2.2).",
+        "run-parity-tests.ps1 -Suite all -> exit 0; unit 23/23 (defaults==prior + new parse/name round-trips), contract 8/8.",
+        "build_x64.bat (SpectrumCore.exe) exit 0 and build_fftw_worker_probe_x64.bat exit 0 with the extended config."
+      ]
     },
     {
       "id": "S1.2",
@@ -306,6 +311,7 @@
   "log": [
     { "ts": "2026-06-09", "step": "-", "event": "created", "note": "Plan + ledger authored from locked Q&A decisions and verified baseline inventory." },
     { "ts": "2026-06-21T15:39:38Z", "step": "S0.1", "event": "done", "note": "Created cli/scripts/run-parity-tests.ps1 with the ledger suite; -Suite ledger validates shape + acyclic DAG and prints next actionable step, exit 0." },
-    { "ts": "2026-06-21T15:49:42Z", "step": "S0.2", "event": "done", "note": "Acceptance harness skeleton: added unit/golden/structural/contract suites + parity-matrix/tolerances + cli/tests unit test + tracked fixtures. -Suite all exit 0 (unit 11/11, contract 8/8 vs unchanged worker, golden cases skipped pending S1.2 bootstrap)." }
+    { "ts": "2026-06-21T15:49:42Z", "step": "S0.2", "event": "done", "note": "Acceptance harness skeleton: added unit/golden/structural/contract suites + parity-matrix/tolerances + cli/tests unit test + tracked fixtures. -Suite all exit 0 (unit 11/11, contract 8/8 vs unchanged worker, golden cases skipped pending S1.2 bootstrap)." },
+    { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." }
   ]
 }

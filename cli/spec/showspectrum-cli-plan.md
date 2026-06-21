@@ -213,7 +213,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 1 — Unify the compute core (one kernel for worker + one-shot)
 
-- [ ] **S1.1 — Extend the config superset (additive).**
+- [x] **S1.1 — Extend the config superset (additive).**
   - Actions: in [SpectrumCoreAnalysisConfig.pas](../core/SpectrumCoreAnalysisConfig.pas)
     add (without breaking existing fields/helpers): `IntensityScale`
     (lin/sqrt/cbrt/log/4thrt/5thrt), `Saturation: Double`, `ChannelMode`

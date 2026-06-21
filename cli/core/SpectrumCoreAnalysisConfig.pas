@@ -9,9 +9,29 @@ uses
 
 type
   TAnalysisWindowFunc = (
+    { Implemented LUTs (S2.2 fills in the rest). Existing values kept first so
+      ordinals are stable. Names mirror the ffmpeg showspectrum win_func tokens. }
     awfHann,
     awfHamming,
-    awfBlackman
+    awfBlackman,
+    awfRect,
+    awfBartlett,
+    awfWelch,
+    awfFlattop,
+    awfBHarris,
+    awfBNuttall,
+    awfBHann,
+    awfSine,
+    awfNuttall,
+    awfLanczos,
+    awfGauss,
+    awfTukey,
+    awfDolph,
+    awfCauchy,
+    awfParzen,
+    awfPoisson,
+    awfBohman,
+    awfKaiser
   );
 
   TAnalysisDataMode = (
@@ -26,6 +46,24 @@ type
     afsLog
   );
 
+  { Intensity (magnitude) scale family, mirrors ffmpeg showspectrum `scale`.
+    Consumed by the projection in S2.1; `aisLog` reproduces the existing
+    dB + drange behaviour. }
+  TAnalysisIntensityScale = (
+    aisLinear,
+    aisSqrt,
+    aisCbrt,
+    aisLog,
+    ais4thRoot,
+    ais5thRoot
+  );
+
+  { Multichannel emission mode, mirrors ffmpeg showspectrum `mode`. Wired in S2.6. }
+  TAnalysisChannelMode = (
+    acmCombined,
+    acmSeparate
+  );
+
   TSpectrumAnalysisConfig = record
     AnalysisId: string;
     InputPath: string;
@@ -36,10 +74,13 @@ type
     WindowFunc: TAnalysisWindowFunc;
     DataMode: TAnalysisDataMode;
     FrequencyScale: TAnalysisFrequencyScale;
+    IntensityScale: TAnalysisIntensityScale;
+    ChannelMode: TAnalysisChannelMode;
     StartFrequencyHz: Double;
     StopFrequencyHz: Double;
     Gain: Double;
     FrequencyGain: Double;
+    Saturation: Double;
     DynamicRangeDb: Double;
     LimitDb: Double;
   end;
@@ -50,10 +91,14 @@ procedure NormalizeSpectrumAnalysisConfig(var AConfig: TSpectrumAnalysisConfig);
 function AnalysisWindowFuncName(AValue: TAnalysisWindowFunc): string;
 function AnalysisDataModeName(AValue: TAnalysisDataMode): string;
 function AnalysisFrequencyScaleName(AValue: TAnalysisFrequencyScale): string;
+function AnalysisIntensityScaleName(AValue: TAnalysisIntensityScale): string;
+function AnalysisChannelModeName(AValue: TAnalysisChannelMode): string;
 
 function ParseAnalysisWindowFunc(const AValue: string): TAnalysisWindowFunc;
 function ParseAnalysisDataMode(const AValue: string): TAnalysisDataMode;
 function ParseAnalysisFrequencyScale(const AValue: string): TAnalysisFrequencyScale;
+function ParseAnalysisIntensityScale(const AValue: string): TAnalysisIntensityScale;
+function ParseAnalysisChannelMode(const AValue: string): TAnalysisChannelMode;
 
 procedure BuildAnalysisWindowLut(AWindowFunc: TAnalysisWindowFunc;
   AWindowSize: Integer; var AWindow: array of Single);
@@ -84,8 +129,11 @@ const
   DEFAULT_WINDOW_SIZE = 2048;
   DEFAULT_OVERLAP = 0.75;
   DEFAULT_GAIN = 1.0;
+  DEFAULT_SATURATION = 1.0;
   DEFAULT_DYNAMIC_RANGE_DB = 120.0;
   DEFAULT_LIMIT_DB = 0.0;
+  SATURATION_MIN = -10.0;
+  SATURATION_MAX = 10.0;
 
 function DefaultSpectrumAnalysisConfig: TSpectrumAnalysisConfig;
 begin
@@ -98,10 +146,13 @@ begin
   Result.WindowFunc := awfHann;
   Result.DataMode := admMagnitude;
   Result.FrequencyScale := afsLinear;
+  Result.IntensityScale := aisLog;
+  Result.ChannelMode := acmCombined;
   Result.StartFrequencyHz := 0.0;
   Result.StopFrequencyHz := 0.0;
   Result.Gain := DEFAULT_GAIN;
   Result.FrequencyGain := 0.0;
+  Result.Saturation := DEFAULT_SATURATION;
   Result.DynamicRangeDb := DEFAULT_DYNAMIC_RANGE_DB;
   Result.LimitDb := DEFAULT_LIMIT_DB;
 end;
@@ -109,12 +160,27 @@ end;
 function AnalysisWindowFuncName(AValue: TAnalysisWindowFunc): string;
 begin
   case AValue of
-    awfHann:
-      Result := 'hann';
-    awfHamming:
-      Result := 'hamming';
-    awfBlackman:
-      Result := 'blackman';
+    awfHann:     Result := 'hann';
+    awfHamming:  Result := 'hamming';
+    awfBlackman: Result := 'blackman';
+    awfRect:     Result := 'rect';
+    awfBartlett: Result := 'bartlett';
+    awfWelch:    Result := 'welch';
+    awfFlattop:  Result := 'flattop';
+    awfBHarris:  Result := 'bharris';
+    awfBNuttall: Result := 'bnuttall';
+    awfBHann:    Result := 'bhann';
+    awfSine:     Result := 'sine';
+    awfNuttall:  Result := 'nuttall';
+    awfLanczos:  Result := 'lanczos';
+    awfGauss:    Result := 'gauss';
+    awfTukey:    Result := 'tukey';
+    awfDolph:    Result := 'dolph';
+    awfCauchy:   Result := 'cauchy';
+    awfParzen:   Result := 'parzen';
+    awfPoisson:  Result := 'poisson';
+    awfBohman:   Result := 'bohman';
+    awfKaiser:   Result := 'kaiser';
   else
     Result := 'hann';
   end;
@@ -155,10 +221,26 @@ begin
   LowerValue := LowerCase(Trim(AValue));
   if (LowerValue = '') or (LowerValue = 'hann') or (LowerValue = 'hanning') then
     Exit(awfHann);
-  if LowerValue = 'hamming' then
-    Exit(awfHamming);
-  if LowerValue = 'blackman' then
-    Exit(awfBlackman);
+  if LowerValue = 'hamming' then Exit(awfHamming);
+  if LowerValue = 'blackman' then Exit(awfBlackman);
+  if LowerValue = 'rect' then Exit(awfRect);
+  if LowerValue = 'bartlett' then Exit(awfBartlett);
+  if LowerValue = 'welch' then Exit(awfWelch);
+  if LowerValue = 'flattop' then Exit(awfFlattop);
+  if LowerValue = 'bharris' then Exit(awfBHarris);
+  if LowerValue = 'bnuttall' then Exit(awfBNuttall);
+  if LowerValue = 'bhann' then Exit(awfBHann);
+  if LowerValue = 'sine' then Exit(awfSine);
+  if LowerValue = 'nuttall' then Exit(awfNuttall);
+  if LowerValue = 'lanczos' then Exit(awfLanczos);
+  if LowerValue = 'gauss' then Exit(awfGauss);
+  if LowerValue = 'tukey' then Exit(awfTukey);
+  if LowerValue = 'dolph' then Exit(awfDolph);
+  if LowerValue = 'cauchy' then Exit(awfCauchy);
+  if LowerValue = 'parzen' then Exit(awfParzen);
+  if LowerValue = 'poisson' then Exit(awfPoisson);
+  if LowerValue = 'bohman' then Exit(awfBohman);
+  if LowerValue = 'kaiser' then Exit(awfKaiser);
   raise Exception.CreateFmt('unsupported win_func: %s', [AValue]);
 end;
 
@@ -188,6 +270,57 @@ begin
   if LowerValue = 'log' then
     Exit(afsLog);
   raise Exception.CreateFmt('unsupported fscale: %s', [AValue]);
+end;
+
+function AnalysisIntensityScaleName(AValue: TAnalysisIntensityScale): string;
+begin
+  case AValue of
+    aisLinear:  Result := 'lin';
+    aisSqrt:    Result := 'sqrt';
+    aisCbrt:    Result := 'cbrt';
+    aisLog:     Result := 'log';
+    ais4thRoot: Result := '4thrt';
+    ais5thRoot: Result := '5thrt';
+  else
+    Result := 'log';
+  end;
+end;
+
+function AnalysisChannelModeName(AValue: TAnalysisChannelMode): string;
+begin
+  case AValue of
+    acmCombined: Result := 'combined';
+    acmSeparate: Result := 'separate';
+  else
+    Result := 'combined';
+  end;
+end;
+
+function ParseAnalysisIntensityScale(const AValue: string): TAnalysisIntensityScale;
+var
+  LowerValue: string;
+begin
+  LowerValue := LowerCase(Trim(AValue));
+  if (LowerValue = '') or (LowerValue = 'log') then
+    Exit(aisLog);
+  if (LowerValue = 'lin') or (LowerValue = 'linear') then Exit(aisLinear);
+  if LowerValue = 'sqrt' then Exit(aisSqrt);
+  if LowerValue = 'cbrt' then Exit(aisCbrt);
+  if LowerValue = '4thrt' then Exit(ais4thRoot);
+  if LowerValue = '5thrt' then Exit(ais5thRoot);
+  raise Exception.CreateFmt('unsupported scale: %s', [AValue]);
+end;
+
+function ParseAnalysisChannelMode(const AValue: string): TAnalysisChannelMode;
+var
+  LowerValue: string;
+begin
+  LowerValue := LowerCase(Trim(AValue));
+  if (LowerValue = '') or (LowerValue = 'combined') then
+    Exit(acmCombined);
+  if LowerValue = 'separate' then
+    Exit(acmSeparate);
+  raise Exception.CreateFmt('unsupported mode: %s', [AValue]);
 end;
 
 procedure NormalizeSpectrumAnalysisConfig(var AConfig: TSpectrumAnalysisConfig);
@@ -220,6 +353,10 @@ begin
     raise Exception.Create('analysis drange must be > 0');
   if AConfig.Gain < 0.0 then
     raise Exception.Create('analysis gain must be >= 0');
+  if AConfig.Saturation < SATURATION_MIN then
+    AConfig.Saturation := SATURATION_MIN;
+  if AConfig.Saturation > SATURATION_MAX then
+    AConfig.Saturation := SATURATION_MAX;
 end;
 
 procedure BuildAnalysisWindowLut(AWindowFunc: TAnalysisWindowFunc;
@@ -241,6 +378,10 @@ begin
         AWindow[Index] := 0.54 - 0.46 * Cos(Theta);
       awfBlackman:
         AWindow[Index] := 0.42 - 0.5 * Cos(Theta) + 0.08 * Cos(2.0 * Theta);
+    else
+      raise Exception.CreateFmt(
+        'analysis win_func LUT not implemented yet (added in S2.2): %s',
+        [AnalysisWindowFuncName(AWindowFunc)]);
     end;
   end;
 end;

@@ -68,6 +68,24 @@ begin
   Check(AnalysisDataModeName(ParseAnalysisDataMode('uphase')) = 'uphase',
     'data uphase name/parse round-trip');
 
+  { S1.1 additive superset: defaults reproduce prior behaviour }
+  Check(AnalysisIntensityScaleName(Cfg.IntensityScale) = 'log',
+    'default intensity scale == log (reproduces dB+drange behaviour)');
+  Check(Abs(Cfg.Saturation - 1.0) < 1e-9, 'default saturation == 1.0');
+  Check(AnalysisChannelModeName(Cfg.ChannelMode) = 'combined',
+    'default channel mode == combined');
+
+  { S1.1 additive superset: new parse/name round-trips }
+  Check(ParseAnalysisWindowFunc('kaiser') = awfKaiser, 'parse win_func kaiser');
+  Check(AnalysisWindowFuncName(awfFlattop) = 'flattop', 'name win_func flattop');
+  Check(ParseAnalysisIntensityScale('sqrt') = aisSqrt, 'parse scale sqrt');
+  Check(ParseAnalysisIntensityScale('cbrt') = aisCbrt, 'parse scale cbrt');
+  Check(ParseAnalysisIntensityScale('4thrt') = ais4thRoot, 'parse scale 4thrt');
+  Check(ParseAnalysisIntensityScale('5thrt') = ais5thRoot, 'parse scale 5thrt');
+  Check(ParseAnalysisIntensityScale('') = aisLog, 'parse scale empty -> log default');
+  Check(ParseAnalysisChannelMode('separate') = acmSeparate, 'parse mode separate');
+  Check(ParseAnalysisChannelMode('') = acmCombined, 'parse mode empty -> combined default');
+
   { closed-form projection identities (the single projection source of truth) }
   CheckNear(0.0, MagnitudeToConfiguredDb(Cfg, 1.0), 1e-5,
     'unit magnitude (gain 1) -> 0 dB at limit');
