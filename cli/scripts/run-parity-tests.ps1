@@ -4,22 +4,20 @@
   Suites:
     ledger      validate showspectrum-cli-progress.json shape + acyclic dependsOn DAG,
                 print the next actionable step (resume protocol, plan §1.1).
-    unit        build + run the Free Pascal CLI unit tests (added in S0.2).
-    golden      fixture × parameter outputs vs committed cli/tests/golden (added in S0.2).
-    structural  structural checks vs ffmpeg/Audacity references (added in S0.2; non-blocking).
-    contract    worker JSON-contract regression vs fftw-worker-probe-contract.md (added in S0.2).
-    all         run every implemented suite.
+    unit        build + run the Free Pascal CLI numeric unit tests (cli/tests).
+    golden      fixture × parameter outputs vs committed cli/tests/golden within tolerance.
+    structural  structural checks vs ffmpeg/Audacity references (non-blocking; seeded empty).
+    contract    worker JSON-contract regression vs fftw-worker-probe-contract.md.
+    all         run every suite.
 
   Flags:
-    -Step <id>       limit to the suites a step needs (advisory; recorded in results).
+    -Step <id>       advisory; recorded in results.json.
     -Suite <name>    one of ledger|unit|golden|structural|contract|all (default: all).
-    -UpdateGolden    (re)generate goldens; never use inside a "done" gate.
+    -UpdateGolden    (re)generate goldens for matrix cases; never use inside a "done" gate.
 
   Paths are derived from $PSScriptRoot (no hardcoded absolute paths). Results are written
-  under cli/tmp/parity/<timestamp>/ (gitignored). Exit code is non-zero on any suite failure.
-
-  NOTE: This S0.1 revision implements the `ledger` suite. The unit/golden/structural/contract
-  suites are filled in by step S0.2.
+  under cli/tmp/parity/<timestamp>/ (gitignored). Exit code is non-zero if any *blocking*
+  suite fails (structural is non-blocking).
 #>
 [CmdletBinding()]
 param(
@@ -36,21 +34,25 @@ Set-StrictMode -Version Latest
 $ScriptDir    = $PSScriptRoot
 $CliDir       = Split-Path -Parent $ScriptDir
 $RepoRoot     = Split-Path -Parent $CliDir
+$KkRoot       = Split-Path -Parent $RepoRoot
 $SpecDir      = Join-Path $CliDir 'spec'
 $ProgressJson = Join-Path $SpecDir 'showspectrum-cli-progress.json'
 $ResultsRoot  = Join-Path $CliDir 'tmp/parity'
 $Stamp        = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $ResultsDir   = Join-Path $ResultsRoot $Stamp
+$FpcBin       = Join-Path $KkRoot 'VendorsCore/fpc/fpc-main/bin/x86_64-win64'
+$FpcExe       = Join-Path $FpcBin 'fpc.exe'
 
 function Write-Head([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') }
 function Write-Info([string]$m) { Write-Host $m }
 
-function New-SuiteResult([string]$name, [string]$status, [int]$pass, [int]$total, $failures, $extra) {
+function New-SuiteResult([string]$name, [string]$status, [int]$pass, [int]$total, $failures, $extra, [bool]$blocking = $true) {
     [pscustomobject]@{
         suite    = $name
         status   = $status
         pass     = $pass
         total    = $total
+        blocking = $blocking
         failures = @($failures)
         extra    = $extra
     }
@@ -69,7 +71,6 @@ function Invoke-LedgerSuite {
 
     $ledger = Get-Content -LiteralPath $ProgressJson -Raw | ConvertFrom-Json
 
-    # 1) has steps[]
     $total++
     $hasSteps = ($ledger.PSObject.Properties.Name -contains 'steps') -and ($ledger.steps.Count -gt 0)
     if (-not $hasSteps) { $fail.Add('ledger has no steps[]') }
@@ -77,21 +78,17 @@ function Invoke-LedgerSuite {
     $ids = @()
     if ($hasSteps) { $ids = @($ledger.steps | ForEach-Object { $_.id }) }
 
-    # 2) every step has the required fields
     $total++
-    $shapeOk = $true
     if ($hasSteps) {
         foreach ($s in $ledger.steps) {
             foreach ($k in @('id','status','dependsOn')) {
                 if (-not ($s.PSObject.Properties.Name -contains $k)) {
-                    $shapeOk = $false
                     $fail.Add("step '$($s.id)' missing field '$k'")
                 }
             }
         }
     }
 
-    # 3) every dependsOn references an existing step id
     $total++
     if ($hasSteps) {
         foreach ($s in $ledger.steps) {
@@ -103,7 +100,6 @@ function Invoke-LedgerSuite {
         }
     }
 
-    # 4) dependency DAG is acyclic (Kahn topological sort)
     $total++
     if ($hasSteps) {
         $depMap = @{}
@@ -137,7 +133,6 @@ function Invoke-LedgerSuite {
         }
     }
 
-    # next actionable step (resume protocol)
     $next = $null
     if ($hasSteps) {
         $resume = $ledger.steps | Where-Object { $_.status -in @('in-progress','blocked') } | Select-Object -First 1
@@ -164,27 +159,294 @@ function Invoke-LedgerSuite {
     return (New-SuiteResult 'ledger' $status ($total - $fail.Count) $total $fail $nextObj)
 }
 
-function Invoke-PendingSuite([string]$name) {
-    Write-Head "suite: $name"
-    Write-Info "(pending - implemented in step S0.2)"
-    return (New-SuiteResult $name 'pending' 0 0 @() $null)
+# --- unit suite -------------------------------------------------------------
+function Invoke-UnitSuite {
+    Write-Head 'suite: unit'
+    $fail = New-Object System.Collections.Generic.List[string]
+    $total = 0
+    $exe = Join-Path $CliDir 'build/x64/SpectrumCoreCliTests.exe'
+
+    $total++
+    if (-not (Test-Path -LiteralPath $FpcExe)) {
+        $fail.Add("fpc compiler not found: $FpcExe")
+    } else {
+        New-Item -Force -ItemType Directory -Path (Join-Path $CliDir 'build/x64/dcu') | Out-Null
+        $oldPath = $env:PATH
+        $env:PATH = "$FpcBin;$env:PATH"
+        $buildCode = 1
+        Push-Location $CliDir
+        try {
+            & $FpcExe -n '@fpc-x64.cfg' 'tests\SpectrumCoreCliTests.pas' 2>&1 | ForEach-Object { Write-Host $_ }
+            $buildCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+            $env:PATH = $oldPath
+        }
+        if ($buildCode -ne 0) {
+            $fail.Add("unit test build failed (exit $buildCode)")
+        } else {
+            $total++
+            if (-not (Test-Path -LiteralPath $exe)) {
+                $fail.Add("unit test exe not produced: $exe")
+            } else {
+                & $exe 2>&1 | ForEach-Object { Write-Host $_ }
+                $runCode = $LASTEXITCODE
+                if ($runCode -ne 0) { $fail.Add("unit tests reported failures (exit $runCode)") }
+            }
+        }
+    }
+
+    $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
+    return (New-SuiteResult 'unit' $status ($total - $fail.Count) $total $fail $null)
+}
+
+# --- contract suite ---------------------------------------------------------
+function Read-WorkerLine($proc, [int]$maxSkip = 12) {
+    for ($i = 0; $i -le $maxSkip; $i++) {
+        $line = $proc.StandardOutput.ReadLine()
+        if ($null -eq $line) { return $null }
+        $t = $line.Trim()
+        if ($t -eq '') { continue }
+        try { return ($t | ConvertFrom-Json) } catch { continue }
+    }
+    return $null
+}
+
+function Invoke-WorkerCmd($proc, $obj) {
+    $line = ($obj | ConvertTo-Json -Compress -Depth 6)
+    $proc.StandardInput.WriteLine($line)
+    $proc.StandardInput.Flush()
+    return (Read-WorkerLine $proc)
+}
+
+function Assert-WorkerResponse($resp, [string]$ctx, [string[]]$keys, $failList) {
+    if ($null -eq $resp) { $failList.Add("${ctx}: no/invalid response"); return }
+    $okOk = ($resp.PSObject.Properties.Name -contains 'ok') -and ($resp.ok -eq $true)
+    if (-not $okOk) {
+        $err = if ($resp.PSObject.Properties.Name -contains 'error') { $resp.error } else { '<none>' }
+        $failList.Add("${ctx}: ok != true (error=$err)")
+    }
+    foreach ($k in $keys) {
+        if (-not (($resp.PSObject.Properties.Name -contains $k) -and ($null -ne $resp.$k))) {
+            $failList.Add("${ctx}: missing key '$k'")
+        }
+    }
+}
+
+function Invoke-ContractSuite {
+    Write-Head 'suite: contract'
+    $fail = New-Object System.Collections.Generic.List[string]
+    $total = 0
+    $exe = Join-Path $CliDir 'build/x64/SpectrumCoreFftwWorkerProbe.exe'
+    $fixture = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+
+    $total++
+    if (-not (Test-Path -LiteralPath $fixture)) {
+        $fail.Add("contract fixture missing: $fixture")
+        return (New-SuiteResult 'contract' 'fail' 0 $total $fail $null)
+    }
+
+    $total++
+    $bat = Join-Path $CliDir 'build_fftw_worker_probe_x64.bat'
+    if (-not (Test-Path -LiteralPath $bat)) {
+        $fail.Add("worker build script missing: $bat")
+    } else {
+        & $bat 2>&1 | ForEach-Object { Write-Host $_ }
+        $bc = $LASTEXITCODE
+        if ($bc -ne 0) { $fail.Add("worker build failed (exit $bc)") }
+    }
+
+    if (($fail.Count -eq 0) -and (Test-Path -LiteralPath $exe)) {
+        $abs = (Resolve-Path -LiteralPath $fixture).Path
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.WorkingDirectory = $CliDir
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $proc.StandardInput.NewLine = "`n"
+        try {
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'ping' })) 'ping' @('cmd') $fail
+
+            $open = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $open) 'open-analysis' @('sampleRate','frameCount','binCount','windowSize') $fail
+
+            $pq = [ordered]@{ cmd = 'point-query'; analysisId = 'c1'; timeSec = 0.5; frequencyHz = 440.0 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $pq) 'point-query' @('value','magnitude','normalized','binHz','frameIndex') $fail
+
+            $aq = [ordered]@{ cmd = 'area-query'; analysisId = 'c1'; timeStartSec = 0.45; timeEndSec = 0.55; freqStartHz = 400.0; freqEndHz = 500.0 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $aq) 'area-query' @('peakValue','cellCount','peakFreqHz') $fail
+
+            $gt = [ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 10; frameCount = 2; viewBinCount = 16 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $gt) 'get-tile' @('frames','binFrequenciesHz','binCount') $fail
+
+            $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
+
+            [void](Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'quit' }))
+        } finally {
+            try { if (-not $proc.HasExited) { [void]$proc.WaitForExit(3000) } } catch {}
+            try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
+        }
+    } elseif ($fail.Count -eq 0) {
+        $fail.Add("worker exe not found after build: $exe")
+    }
+
+    $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
+    return (New-SuiteResult 'contract' $status ($total - $fail.Count) $total $fail $null)
+}
+
+# --- golden suite -----------------------------------------------------------
+function Compare-JsonValue($exp, $act, [double]$absTol, [double]$relTol, [string]$path, $diffs) {
+    $expNum = ($exp -is [double]) -or ($exp -is [int]) -or ($exp -is [long]) -or ($exp -is [decimal]) -or ($exp -is [single])
+    $actNum = ($act -is [double]) -or ($act -is [int]) -or ($act -is [long]) -or ($act -is [decimal]) -or ($act -is [single])
+    if ($expNum -and $actNum) {
+        $e = [double]$exp; $a = [double]$act
+        $d = [math]::Abs($e - $a)
+        $denom = [math]::Max([math]::Abs($e), [math]::Abs($a))
+        if (($d -gt $absTol) -and (($denom -eq 0) -or (($d / $denom) -gt $relTol))) {
+            $diffs.Add("$path : $e vs $a (delta $d)")
+        }
+        return
+    }
+    if (($exp -is [bool]) -or ($act -is [bool]) -or ($exp -is [string]) -or ($act -is [string])) {
+        if ("$exp" -ne "$act") { $diffs.Add("$path : '$exp' vs '$act'") }
+        return
+    }
+    if (($exp -is [System.Array]) -or ($act -is [System.Array])) {
+        $ea = @($exp); $aa = @($act)
+        if ($ea.Count -ne $aa.Count) { $diffs.Add("$path : array len $($ea.Count) vs $($aa.Count)"); return }
+        for ($i = 0; $i -lt $ea.Count; $i++) { Compare-JsonValue $ea[$i] $aa[$i] $absTol $relTol "${path}[$i]" $diffs }
+        return
+    }
+    if (($exp -is [psobject]) -and ($act -is [psobject])) {
+        $names = @($exp.PSObject.Properties.Name)
+        $anames = @($act.PSObject.Properties.Name)
+        foreach ($n in $names) {
+            if ($anames -contains $n) { Compare-JsonValue $exp.$n $act.$n $absTol $relTol "$path.$n" $diffs }
+            else { $diffs.Add("$path.$n : missing in actual") }
+        }
+        return
+    }
+    if ("$exp" -ne "$act") { $diffs.Add("$path : '$exp' vs '$act'") }
+}
+
+function Compare-Jsonl([string]$expText, [string]$actText, [double]$absTol, [double]$relTol, $diffs) {
+    $eLines = @($expText -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+    $aLines = @($actText -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+    if ($eLines.Count -ne $aLines.Count) { $diffs.Add("line count $($eLines.Count) vs $($aLines.Count)"); return }
+    for ($i = 0; $i -lt $eLines.Count; $i++) {
+        $e = $null; $a = $null
+        try { $e = $eLines[$i] | ConvertFrom-Json } catch { $diffs.Add("line $i expected not JSON"); continue }
+        try { $a = $aLines[$i] | ConvertFrom-Json } catch { $diffs.Add("line $i actual not JSON"); continue }
+        Compare-JsonValue $e $a $absTol $relTol "L$i" $diffs
+    }
+}
+
+function Invoke-GoldenSuite([bool]$Update) {
+    Write-Head 'suite: golden'
+    $fail = New-Object System.Collections.Generic.List[string]
+    $total = 0
+    $matrixPath = Join-Path $SpecDir 'parity-matrix.json'
+    $tolPath = Join-Path $SpecDir 'parity-tolerances.json'
+    $extra = [pscustomobject]@{ compared = 0; skipped = 0; updated = 0 }
+
+    if (-not (Test-Path -LiteralPath $matrixPath)) {
+        $fail.Add("parity matrix missing: $matrixPath")
+        return (New-SuiteResult 'golden' 'fail' 0 1 $fail $extra)
+    }
+    $matrix = Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json
+    $tol = if (Test-Path -LiteralPath $tolPath) { Get-Content -Raw -LiteralPath $tolPath | ConvertFrom-Json } else { $null }
+    $cases = @($matrix.cases)
+    if ($cases.Count -eq 0) {
+        Write-Info 'no cases in matrix; nothing to do'
+        return (New-SuiteResult 'golden' 'pass' 0 0 $fail $extra)
+    }
+
+    $oneShot = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+    $anyGolden = @($cases | Where-Object { Test-Path -LiteralPath (Join-Path $RepoRoot (Join-Path $matrix.goldenDir $_.golden)) }).Count -gt 0
+    if ($Update -or $anyGolden) {
+        $total++
+        $bat = Join-Path $CliDir 'build_x64.bat'
+        & $bat 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { $fail.Add("one-shot build failed (exit $LASTEXITCODE)") }
+    }
+
+    foreach ($c in $cases) {
+        if ($c.target -ne 'oneshot') { $fail.Add("$($c.id): unsupported target '$($c.target)' (only oneshot in S0.2)"); continue }
+        $fixture = Join-Path $RepoRoot (Join-Path $matrix.fixturesDir $c.fixture)
+        $goldenPath = Join-Path $RepoRoot (Join-Path $matrix.goldenDir $c.golden)
+        if (-not (Test-Path -LiteralPath $fixture)) { $fail.Add("$($c.id): fixture missing $fixture"); continue }
+
+        $goldenExists = Test-Path -LiteralPath $goldenPath
+        if (-not $Update -and -not $goldenExists) {
+            Write-Info ("  SKIP {0} (no golden; run -UpdateGolden to create)" -f $c.id)
+            $extra.skipped++
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $oneShot)) { $fail.Add("$($c.id): one-shot exe unavailable"); continue }
+
+        $cliArgs = @('--input', (Resolve-Path -LiteralPath $fixture).Path) + @($c.args)
+        $out = & $oneShot @cliArgs 2>$null
+        $outText = (@($out) -join [Environment]::NewLine)
+
+        if ($Update) {
+            New-Item -Force -ItemType Directory -Path (Split-Path -Parent $goldenPath) | Out-Null
+            Set-Content -LiteralPath $goldenPath -Value $outText -Encoding UTF8
+            Write-Info ("  UPDATED {0} -> {1}" -f $c.id, $c.golden)
+            $extra.updated++
+            continue
+        }
+
+        $total++
+        $expText = Get-Content -Raw -LiteralPath $goldenPath
+        $tolProfile = if ($c.PSObject.Properties.Name -contains 'toleranceProfile') { $c.toleranceProfile } else { '' }
+        $absTol = if ($tol) { $tol.default.abs } else { 1e-6 }
+        $relTol = if ($tol) { $tol.default.rel } else { 1e-4 }
+        if ($tol -and $tolProfile -and ($tol.profiles.PSObject.Properties.Name -contains $tolProfile)) {
+            $absTol = $tol.profiles.$tolProfile.abs
+            $relTol = $tol.profiles.$tolProfile.rel
+        }
+        $diffs = New-Object System.Collections.Generic.List[string]
+        Compare-Jsonl $expText $outText $absTol $relTol $diffs
+        if ($diffs.Count -gt 0) {
+            $fail.Add("$($c.id): $($diffs.Count) diffs (first: $($diffs[0]))")
+        } else {
+            Write-Info ("  PASS {0}" -f $c.id)
+            $extra.compared++
+        }
+    }
+
+    $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
+    return (New-SuiteResult 'golden' $status ($total - $fail.Count) $total $fail $extra)
+}
+
+# --- structural suite (non-blocking) ----------------------------------------
+function Invoke-StructuralSuite {
+    Write-Head 'suite: structural'
+    Write-Info '(no structural checks configured yet; non-blocking)'
+    Write-Info 'ffmpeg/Audacity structural checks are added where references exist (golden + closed-form unit remain the primary gate).'
+    return (New-SuiteResult 'structural' 'pass' 0 0 @() $null $false)
 }
 
 # --- dispatch ---------------------------------------------------------------
 $results = New-Object System.Collections.Generic.List[object]
+$doUpdate = [bool]$UpdateGolden
 
 switch ($Suite) {
     'ledger'     { $results.Add((Invoke-LedgerSuite)) }
-    'unit'       { $results.Add((Invoke-PendingSuite 'unit')) }
-    'golden'     { $results.Add((Invoke-PendingSuite 'golden')) }
-    'structural' { $results.Add((Invoke-PendingSuite 'structural')) }
-    'contract'   { $results.Add((Invoke-PendingSuite 'contract')) }
+    'unit'       { $results.Add((Invoke-UnitSuite)) }
+    'golden'     { $results.Add((Invoke-GoldenSuite $doUpdate)) }
+    'structural' { $results.Add((Invoke-StructuralSuite)) }
+    'contract'   { $results.Add((Invoke-ContractSuite)) }
     'all' {
         $results.Add((Invoke-LedgerSuite))
-        $results.Add((Invoke-PendingSuite 'unit'))
-        $results.Add((Invoke-PendingSuite 'golden'))
-        $results.Add((Invoke-PendingSuite 'structural'))
-        $results.Add((Invoke-PendingSuite 'contract'))
+        $results.Add((Invoke-UnitSuite))
+        $results.Add((Invoke-GoldenSuite $doUpdate))
+        $results.Add((Invoke-StructuralSuite))
+        $results.Add((Invoke-ContractSuite))
     }
 }
 
@@ -201,7 +463,9 @@ $payload | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $Resul
 $summary = New-Object System.Collections.Generic.List[string]
 $summary.Add("SpectrumCore parity harness — $Stamp (suite=$Suite)")
 foreach ($r in $results) {
-    $summary.Add(('{0,-11} {1,-8} {2}/{3}' -f $r.suite, $r.status, $r.pass, $r.total))
+    $tag = if (-not $r.blocking) { ' (non-blocking)' } else { '' }
+    $summary.Add(('{0,-11} {1,-8} {2}/{3}{4}' -f $r.suite, $r.status, $r.pass, $r.total, $tag))
+    foreach ($f in @($r.failures)) { $summary.Add("    - $f") }
 }
 $summaryText = ($summary -join [Environment]::NewLine)
 Set-Content -LiteralPath (Join-Path $ResultsDir 'summary.txt') -Value $summaryText -Encoding UTF8
@@ -211,5 +475,5 @@ Write-Info $summaryText
 Write-Info ''
 Write-Info "results: $ResultsDir"
 
-$failed = @($results | Where-Object { $_.status -eq 'fail' })
-if ($failed.Count -gt 0) { exit 1 } else { exit 0 }
+$blockingFailed = @($results | Where-Object { ($_.status -eq 'fail') -and $_.blocking })
+if ($blockingFailed.Count -gt 0) { exit 1 } else { exit 0 }

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "note": "Seed numeric tolerances for the parity harness (S0.2). Numbers compare within abs OR rel; strings/booleans compare exactly. Per-mode values are finalized in S5.2.",
+  "default": { "abs": 1e-6, "rel": 1e-4 },
+  "profiles": {
+    "jsonl-db":      { "abs": 1e-4, "rel": 1e-3 },
+    "jsonl-linear":  { "abs": 1e-6, "rel": 1e-4 },
+    "binary-matrix": { "abs": 1e-6, "rel": 1e-4 }
+  }
+}

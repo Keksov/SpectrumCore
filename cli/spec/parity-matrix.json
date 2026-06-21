@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "note": "Seed fixture x parameter matrix for the parity harness (S0.2). Goldens are NOT frozen yet, so the golden suite skips these cases until they are created with -UpdateGolden (the S1.2 pre-refactor snapshot is the first real golden). Expanded to the full sampled cross-product in S5.1.",
+  "fixturesDir": "cli/tests/fixtures",
+  "goldenDir": "cli/tests/golden",
+  "cases": [
+    {
+      "id": "sine440-oneshot-db-w2048-h512",
+      "target": "oneshot",
+      "fixture": "sine440_1s_mono_44k.wav",
+      "args": ["--window", "2048", "--hop", "512", "--scale", "db"],
+      "format": "jsonl",
+      "golden": "sine440-oneshot-db-w2048-h512.jsonl",
+      "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "multitone-oneshot-db-w2048-h512",
+      "target": "oneshot",
+      "fixture": "multitone_440_880_1760_2s.wav",
+      "args": ["--window", "2048", "--hop", "512", "--scale", "db"],
+      "format": "jsonl",
+      "golden": "multitone-oneshot-db-w2048-h512.jsonl",
+      "toleranceProfile": "jsonl-db"
+    }
+  ]
+}

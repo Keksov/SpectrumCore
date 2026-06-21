@@ -200,7 +200,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     dependency DAG has no cycles.)
   - DependsOn: none.
 
-- [ ] **S0.2 — Acceptance harness skeleton.**
+- [x] **S0.2 — Acceptance harness skeleton.**
   - Actions: create `cli/scripts/run-parity-tests.ps1`, `cli/spec/parity-tolerances.json`,
     `cli/spec/parity-matrix.json`, `cli/tests/` (one trivial passing Pascal unit test), and
     `cli/tests/golden/.gitkeep`. Wire a `contract` suite that replays a minimal
