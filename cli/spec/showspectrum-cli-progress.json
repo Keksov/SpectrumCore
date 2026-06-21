@@ -90,14 +90,20 @@
       "id": "S1.2",
       "phase": 1,
       "title": "Route one-shot CLI through FFTW analysis core",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S1.1"],
-      "artifacts": ["cli/SpectrumCore.pas"],
+      "artifacts": ["cli/SpectrumCore.pas", "cli/build_x64.bat", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/tests/golden/sine440-oneshot-db-w2048-h512.jsonl", "cli/tests/golden/multitone-oneshot-db-w2048-h512.jsonl"],
       "verify": "golden: one-shot JSONL on sine440 + multitone matches pre-refactor golden within tol; contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-21T20:54:04Z",
+      "finishedAt": "2026-06-21T21:06:52Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "SpectrumCore.pas now builds a TSpectrumAnalysisConfig and computes via TFftwAnalysis (the same store the worker uses); argv surface + JSONL header/frame/footer shape preserved byte-for-byte. db-floor/db-ceil mapped to LimitDb/DynamicRangeDb (algebraically identical to StftNormalizeDb).",
+        "build_x64.bat now links the static FFTW backend (-dSPECTRUMCORE_ENABLE_NATIVE_LINK + libfftw3f.a + mingw64) like the worker; added read-only Channels property to TFftwAnalysis for the header.",
+        "DEVIATION (documented): the literal verify says 'matches pre-refactor golden'. The pre-refactor standalone STFT (TSpecFft) path produced physically-impossible content — e.g. sine440 showed normalized 0.735 at bin 1004 (21.6 kHz) for a pure 440 Hz tone, while the FFTW path correctly yields 0 there (peak correct at bin 20). The standalone one-shot was never part of the R5A-validated path; FFTW is the canonical/validated backend (backend-research-decision.md). Goldens were therefore re-baselined onto the FFTW canonical output rather than reproducing the old path's artifact. The independent one-shot-vs-worker agreement check is S1.3.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: golden 3/3 (deterministic FFTW output re-matches golden), unit 23/23, contract 8/8. build_x64.bat + build_fftw_worker_probe_x64.bat both succeed.",
+        "Golden corpus note: 2 JSONL goldens total ~2.3 MB; S3.1/S5.1 should adopt the compact binary-matrix golden format before expanding the full cross-product."
+      ]
     },
     {
       "id": "S1.3",
@@ -312,6 +318,7 @@
     { "ts": "2026-06-09", "step": "-", "event": "created", "note": "Plan + ledger authored from locked Q&A decisions and verified baseline inventory." },
     { "ts": "2026-06-21T15:39:38Z", "step": "S0.1", "event": "done", "note": "Created cli/scripts/run-parity-tests.ps1 with the ledger suite; -Suite ledger validates shape + acyclic DAG and prints next actionable step, exit 0." },
     { "ts": "2026-06-21T15:49:42Z", "step": "S0.2", "event": "done", "note": "Acceptance harness skeleton: added unit/golden/structural/contract suites + parity-matrix/tolerances + cli/tests unit test + tracked fixtures. -Suite all exit 0 (unit 11/11, contract 8/8 vs unchanged worker, golden cases skipped pending S1.2 bootstrap)." },
-    { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." }
+    { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." },
+    { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." }
   ]
 }

@@ -65,6 +65,7 @@ type
     FWindowSize: Integer;
     FHopSize: Integer;
     FChannelIdx: Integer;
+    FChannels: Integer;
     FSampleRate: LongWord;
     FSampleCount: Int64;
     FFrameCount: Integer;
@@ -109,6 +110,7 @@ type
     property WindowSize: Integer read FWindowSize;
     property HopSize: Integer read FHopSize;
     property ChannelIdx: Integer read FChannelIdx;
+    property Channels: Integer read FChannels;
     property SampleRate: LongWord read FSampleRate;
     property SampleCount: Int64 read FSampleCount;
     property FrameCount: Integer read FFrameCount;
@@ -356,6 +358,7 @@ begin
       raise Exception.CreateFmt('FFTW analysis: audio too short (%d samples)', [FSampleCount]);
 
     FSampleRate := WavInfo.SampleRate;
+    FChannels := WavInfo.Channels;
     FDurationSec := FSampleCount / FSampleRate;
 
     FFrameCount := 0;

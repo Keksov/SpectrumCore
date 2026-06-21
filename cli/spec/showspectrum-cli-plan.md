@@ -225,7 +225,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     `cli/build_fftw_worker_probe_x64.bat`.
   - DependsOn: S0.2.
 
-- [ ] **S1.2 — Route the one-shot CLI through the FFTW analysis core.**
+- [x] **S1.2 — Route the one-shot CLI through the FFTW analysis core.**
   - Actions: refactor [SpectrumCore.pas](../SpectrumCore.pas) to build a
     `TSpectrumAnalysisConfig` and compute via the same analysis store the worker uses
     (FFTW path), instead of the standalone STFT path. Preserve every existing argv option

@@ -6,6 +6,10 @@ program SpectrumCore;
     SpectrumCore.exe --input audio.wav [options]
 
   See cli/spec/cli-contract.md for full option reference.
+
+  Computation routes through the shared FFTW analysis core (SpectrumCoreFftwAnalysis),
+  the same store the JSON worker uses (S1.2 — one compute kernel). The argv surface and
+  the JSON-lines header/frame/footer shape are unchanged for back-compat.
 }
 
 {$mode objfpc}{$H+}
@@ -15,7 +19,7 @@ uses
   SysUtils, Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreWavReader,
-  SpectrumCoreStft;
+  SpectrumCoreFftwAnalysis;
 
 { ---- Argument parsing ---- }
 
@@ -196,15 +200,15 @@ begin
   end;
 end;
 
-procedure WriteHeader(const AInfo: TWavInfo; const AArgs: TCliArgs;
-  ABinCount: Integer);
+procedure WriteHeader(ASampleRate: LongWord; AChannels: Integer;
+  const AArgs: TCliArgs; ABinCount: Integer);
 begin
   Write('{"type":"header"');
-  Write(',"sampleRate":',  AInfo.SampleRate);
+  Write(',"sampleRate":',  ASampleRate);
   Write(',"windowSize":',  AArgs.WindowSize);
   Write(',"hopSize":',     AArgs.HopSize);
   Write(',"binCount":',    ABinCount);
-  Write(',"channels":',    AInfo.Channels);
+  Write(',"channels":',    AChannels);
   Write(',"channelIdx":',  AArgs.ChannelIdx);
   Write(',"inputFile":"',  StringReplace(AArgs.InputPath, '\', '\\', [rfReplaceAll]),  '"');
   Write(',"scale":"');
@@ -231,17 +235,37 @@ begin
   WriteLn('}');
 end;
 
+{ ---- Build analysis config from CLI args ---- }
+
+function ConfigFromArgs(const AArgs: TCliArgs): TSpectrumAnalysisConfig;
+begin
+  Result := DefaultSpectrumAnalysisConfig;
+  Result.InputPath  := AArgs.InputPath;
+  Result.WindowSize := AArgs.WindowSize;
+  Result.HopSize    := AArgs.HopSize;
+  Result.ChannelIdx := AArgs.ChannelIdx;
+  Result.WindowFunc := awfHann;        { CLI uses a Hann window (unchanged) }
+  Result.DataMode   := admMagnitude;
+  { Map the legacy db-floor/db-ceil onto the shared dB projection:
+    limit = ceiling, dynamic range = ceiling - floor, gain = 1.
+    This is algebraically identical to the previous StftNormalizeDb. }
+  if AArgs.ScaleDb then
+  begin
+    Result.LimitDb        := AArgs.DbCeil;
+    Result.DynamicRangeDb := AArgs.DbCeil - AArgs.DbFloor;
+  end;
+end;
+
 { ---- Main ---- }
 
 var
-  Args:        TCliArgs;
-  WavInfo:     TWavInfo;
-  Samples:     PSingle;
-  SampleCount: Int64;
-  Params:      TStftParams;
-  Stft:        TStftResult;
-  FrameIdx:    Integer;
-  FramePtr:    PSingle;
+  Args:     TCliArgs;
+  Cfg:      TSpectrumAnalysisConfig;
+  Analysis: TFftwAnalysis;
+  FrameIdx: Integer;
+  BinIdx:   Integer;
+  Bins:     array of Single;
+  Mag:      Single;
 begin
   ExitCode := 0;
 
@@ -263,15 +287,17 @@ begin
     Halt(1);
   end;
 
-  { Load audio }
   if not FileExists(Args.InputPath) then
   begin
     WriteLn(StdErr, 'ERROR: input file not found: ', Args.InputPath);
     Halt(2);
   end;
 
+  Cfg := ConfigFromArgs(Args);
+
+  Analysis := nil;
   try
-    Samples := WavLoadChannel(Args.InputPath, Args.ChannelIdx, WavInfo, SampleCount);
+    Analysis := TFftwAnalysis.Create(Cfg);
   except
     on E: EWavError do
     begin
@@ -285,48 +311,25 @@ begin
     end;
   end;
 
-  if Samples = nil then
-  begin
-    WriteLn(StdErr, 'ERROR: failed to read samples from: ', Args.InputPath);
-    Halt(4);
-  end;
-
   try
-    { Validate we have enough samples for at least one frame }
-    if SampleCount < Args.WindowSize then
+    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, Analysis.SpectrumSize);
+
+    SetLength(Bins, Analysis.SpectrumSize);
+    for FrameIdx := 0 to Analysis.FrameCount - 1 do
     begin
-      WriteLn(StdErr, 'ERROR: audio too short — need at least ', Args.WindowSize,
-        ' samples, got ', SampleCount);
-      Halt(4);
+      for BinIdx := 0 to Analysis.SpectrumSize - 1 do
+      begin
+        Mag := Analysis.MagnitudeAt(FrameIdx, BinIdx);
+        if Args.ScaleDb then
+          Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag)
+        else
+          Bins[BinIdx] := Mag;
+      end;
+      WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], Analysis.SpectrumSize);
     end;
 
-    { Compute STFT }
-    Params.WindowSize := Args.WindowSize;
-    Params.HopSize    := Args.HopSize;
-    Params.SampleRate := WavInfo.SampleRate;
-    Params.WindowFunc := awfHann;
-
-    Stft := StftCompute(Samples, SampleCount, Params);
-
-    { Normalize to dB if requested }
-    if Args.ScaleDb then
-      StftNormalizeDb(Stft, Args.DbFloor, Args.DbCeil);
-
-    { Write JSON-lines output }
-    WriteHeader(WavInfo, Args, Stft.SpectrumSize);
-
-    for FrameIdx := 0 to Stft.FrameCount - 1 do
-    begin
-      FramePtr := Stft.Data + Int64(FrameIdx) * Stft.SpectrumSize;
-      WriteFrame(FrameIdx, Stft.Frames[FrameIdx].TimeS, FramePtr, Stft.SpectrumSize);
-    end;
-
-    WriteFooter(Stft.FrameCount,
-      SampleCount / WavInfo.SampleRate);
-
-    StftFreeResult(Stft);
-
+    WriteFooter(Analysis.FrameCount, Analysis.DurationSec);
   finally
-    FreeMem(Samples);
+    Analysis.Free;
   end;
 end.
