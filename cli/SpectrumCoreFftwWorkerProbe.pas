@@ -412,6 +412,7 @@ begin
   Write(',"drange":', JsonFloat(AAnalysis.Config.DynamicRangeDb));
   Write(',"limit":', JsonFloat(AAnalysis.Config.LimitDb));
   Write(',"saturation":', JsonFloat(AAnalysis.Config.Saturation));
+  Write(',"mode":"', AnalysisChannelModeName(AAnalysis.Config.ChannelMode), '"');
   Write(',"binding":"');
   if FFTWF_BINDING_AVAILABLE then
     Write('native-static')
@@ -926,6 +927,8 @@ begin
       Config.LimitDb := JsonFloatValue(AObj, 'limit', Config.LimitDb);
     if JsonHas(AObj, 'saturation') then
       Config.Saturation := JsonFloatValue(AObj, 'saturation', Config.Saturation);
+    if JsonHas(AObj, 'mode') then
+      Config.ChannelMode := ParseAnalysisChannelMode(JsonString(AObj, 'mode', ''));
 
     NewAnalysis := TFftwAnalysis.Create(Config);
     if Assigned(Current) then

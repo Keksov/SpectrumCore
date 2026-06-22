@@ -35,6 +35,8 @@ type
     DataMode:   TAnalysisDataMode;
     FreqScale:  TAnalysisFrequencyScale;
     FScaleName: string;
+    ChannelMode: TAnalysisChannelMode;
+    ModeName:   string;
     DbFloor:    Single;
     DbCeil:     Single;
     Gain:       Single;
@@ -66,6 +68,7 @@ begin
   WriteLn('                      bohman, kaiser  (default: hann)');
   WriteLn('  --data    <d>       Data: magnitude | phase | uphase | reassign  (default: magnitude)');
   WriteLn('  --fscale  <f>       Frequency axis: lin | log  (default: lin)');
+  WriteLn('  --mode    <m>       Channel mode: combined (one plane from --channel) | separate (all channels)  (default: combined)');
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
@@ -98,6 +101,8 @@ begin
   AArgs.DataMode   := admMagnitude;
   AArgs.FreqScale  := afsLinear;
   AArgs.FScaleName := 'lin';
+  AArgs.ChannelMode := acmCombined;
+  AArgs.ModeName   := 'combined';
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
   AArgs.Gain       := 1.0;
@@ -175,6 +180,17 @@ begin
       try
         AArgs.FreqScale := ParseAnalysisFrequencyScale(ParamStr(i));
         AArgs.FScaleName := AnalysisFrequencyScaleName(AArgs.FreqScale);
+      except
+        on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
+      end;
+    end
+    else if s = '--mode' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --mode requires a value'); Result := 1; Exit; end;
+      try
+        AArgs.ChannelMode := ParseAnalysisChannelMode(ParamStr(i));
+        AArgs.ModeName := AnalysisChannelModeName(AArgs.ChannelMode);
       except
         on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
       end;
@@ -351,10 +367,12 @@ begin
   WriteLn('}');
 end;
 
-procedure WriteFrame(AFrameIdx: Integer; ATimeS: Single;
+procedure WriteFrame(AChannel: Integer; AFrameIdx: Integer; ATimeS: Single;
   AData: PSingle; ABinCount: Integer);
 begin
   Write('{"type":"frame"');
+  if AChannel >= 0 then
+    Write(',"channel":', AChannel);
   Write(',"frameIndex":', AFrameIdx);
   Write(',"timeS":');     WriteJsonFloat(ATimeS);
   Write(',"bins":');      WriteJsonFloatArray(AData, ABinCount);
@@ -381,6 +399,7 @@ begin
   Result.WindowFunc     := AArgs.WinFunc;
   Result.DataMode       := AArgs.DataMode;
   Result.FrequencyScale := AArgs.FreqScale;
+  Result.ChannelMode    := AArgs.ChannelMode;
   if AArgs.ScaleMode = csmScaled then
     Result.IntensityScale := AArgs.Scale
   else
@@ -396,21 +415,55 @@ begin
   Result.DynamicRangeDb := AArgs.DbCeil - AArgs.DbFloor;
 end;
 
+{ Emit all frames of one analysis onto the resolved frequency map. AChannelTag < 0
+  omits the per-frame "channel" field (combined mode); >= 0 tags it (separate mode). }
+procedure EmitAnalysisFrames(AAnalysis: TFftwAnalysis; AChannelTag: Integer;
+  const ABinFreqs: array of Double; ABinCount: Integer; const AArgs: TCliArgs;
+  const ACfg: TSpectrumAnalysisConfig);
+var
+  FrameIdx, BinIdx: Integer;
+  Bins: array of Single;
+  Mag: Single;
+begin
+  SetLength(Bins, ABinCount);
+  for FrameIdx := 0 to AAnalysis.FrameCount - 1 do
+  begin
+    for BinIdx := 0 to ABinCount - 1 do
+    begin
+      if ACfg.DataMode in [admPhase, admUnwrappedPhase] then
+        { phase modes carry radians; the magnitude scale does not apply }
+        Bins[BinIdx] := AAnalysis.InterpolatedDataValueAtFrequency(FrameIdx, ABinFreqs[BinIdx])
+      else
+      begin
+        Mag := AAnalysis.InterpolatedDataValueAtFrequency(FrameIdx, ABinFreqs[BinIdx]);
+        case AArgs.ScaleMode of
+          csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(ACfg, Mag);
+          csmLinear: Bins[BinIdx] := Mag;
+          csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(ACfg, Mag);
+        end;
+      end;
+    end;
+    WriteFrame(AChannelTag, FrameIdx, AAnalysis.FrameTime(FrameIdx), @Bins[0], ABinCount);
+  end;
+end;
+
 { ---- Main ---- }
 
 var
   Args:     TCliArgs;
   Cfg:      TSpectrumAnalysisConfig;
   Analysis: TFftwAnalysis;
-  FrameIdx: Integer;
+  ChAnalysis: TFftwAnalysis;
   BinIdx:   Integer;
   BinStart: Integer;
   BinCount: Integer;
-  Bins:     array of Single;
+  ChIdx:    Integer;
+  ChannelCount: Integer;
+  FrameCountVal: Integer;
   BinFreqs: array of Double;
   RangeStartHz: Double;
   RangeStopHz:  Double;
-  Mag:      Single;
+  DurationVal:  Single;
 begin
   ExitCode := 0;
 
@@ -439,6 +492,9 @@ begin
   end;
 
   Cfg := ConfigFromArgs(Args);
+  { separate mode analyzes every channel; the reference analysis is channel 0 }
+  if Args.ChannelMode = acmSeparate then
+    Cfg.ChannelIdx := 0;
 
   Analysis := nil;
   try
@@ -474,30 +530,31 @@ begin
       BinFreqs[BinIdx] := ProjectedFrequencyHz(Cfg, RangeStartHz, RangeStopHz,
         BinIdx, BinCount);
 
-    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, BinCount, BinFreqs);
+    ChannelCount := Analysis.Channels;
+    FrameCountVal := Analysis.FrameCount;
+    DurationVal := Analysis.DurationSec;
 
-    SetLength(Bins, BinCount);
-    for FrameIdx := 0 to Analysis.FrameCount - 1 do
+    WriteHeader(Analysis.SampleRate, ChannelCount, Args, BinCount, BinFreqs);
+
+    if Args.ChannelMode = acmSeparate then
     begin
-      for BinIdx := 0 to BinCount - 1 do
+      { reference analysis is channel 0; emit it tagged, then the remaining channels }
+      EmitAnalysisFrames(Analysis, 0, BinFreqs, BinCount, Args, Cfg);
+      for ChIdx := 1 to ChannelCount - 1 do
       begin
-        if Cfg.DataMode in [admPhase, admUnwrappedPhase] then
-          { phase modes carry radians; the magnitude scale does not apply }
-          Bins[BinIdx] := Analysis.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx])
-        else
-        begin
-          Mag := Analysis.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx]);
-          case Args.ScaleMode of
-            csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
-            csmLinear: Bins[BinIdx] := Mag;
-            csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(Cfg, Mag);
-          end;
+        Cfg.ChannelIdx := ChIdx;
+        ChAnalysis := TFftwAnalysis.Create(Cfg);
+        try
+          EmitAnalysisFrames(ChAnalysis, ChIdx, BinFreqs, BinCount, Args, Cfg);
+        finally
+          ChAnalysis.Free;
         end;
       end;
-      WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], BinCount);
-    end;
+    end
+    else
+      EmitAnalysisFrames(Analysis, -1, BinFreqs, BinCount, Args, Cfg);
 
-    WriteFooter(Analysis.FrameCount, Analysis.DurationSec);
+    WriteFooter(FrameCountVal, DurationVal);
   finally
     Analysis.Free;
   end;

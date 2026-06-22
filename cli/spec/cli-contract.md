@@ -17,6 +17,7 @@ SpectrumCore.exe [options]
 | `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser` |
 | `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign` |
 | `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log` |
+| `--mode <m>` | enum | combined | `combined` = one plane from `--channel`; `separate` = every channel emitted (each frame tagged with `channel`) |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
@@ -39,6 +40,10 @@ One UTF-8 JSON line per time frame, written to stdout.
 `binFrequenciesHz` lists the resolved display frequency of each emitted bin (linear
 or log per `--fscale`, over `[--start, --stop]`). `binCount` matches its length and
 the per-frame `bins` length.
+
+With `--mode separate`, every channel is emitted: each frame line carries a
+`"channel":N` field, and the channel-0 frames precede channel-1, etc. With
+`--mode combined` (default) frames have no `channel` field (one plane from `--channel`).
 
 ### Frame lines
 

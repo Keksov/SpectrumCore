@@ -75,6 +75,15 @@
       "format": "jsonl",
       "golden": "sine440-oneshot-flog-band200-4000-w512.jsonl",
       "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "stereo-oneshot-separate-band200-2000-w512",
+      "target": "oneshot",
+      "fixture": "stereo_440_880_1s.wav",
+      "args": ["--window", "512", "--hop", "512", "--mode", "separate", "--start", "200", "--stop", "2000", "--scale", "db"],
+      "format": "jsonl",
+      "golden": "stereo-oneshot-separate-band200-2000-w512.jsonl",
+      "toleranceProfile": "jsonl-db"
     }
   ]
 }

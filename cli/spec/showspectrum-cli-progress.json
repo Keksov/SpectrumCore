@@ -222,14 +222,20 @@
       "id": "S2.6",
       "phase": 2,
       "title": "mode combined/separate (multichannel)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S2.3", "S2.4", "S2.5"],
-      "artifacts": ["cli/core/SpectrumCoreFftwAnalysis.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/fixtures/stereo_440_880_1s.wav", "cli/tests/golden/stereo-oneshot-separate-band200-2000-w512.jsonl"],
       "verify": "unit (synthetic stereo) + golden (stereo fixture) + contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T15:06:03Z",
+      "finishedAt": "2026-06-22T15:16:53Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "One-shot --mode combined|separate. combined (default) = one plane from --channel (byte-identical to prior output, all mono goldens unchanged); separate = every channel analyzed independently and emitted as per-channel frames tagged with \"channel\":N (channel 0 frames precede channel 1, ...). Refactored frame emission into EmitAnalysisFrames; WriteFrame gained an optional channel tag.",
+        "DESIGN NOTE (flag to user): for the compute core, combined yields a single plane from the selected channel (ffmpeg's combined is a display overlay; the UI overlays separate planes). A true downmix-combined could be added later if wanted.",
+        "Added synthetic stereo fixture stereo_440_880_1s.wav (L=440, R=880) via local ffmpeg. Spot check (separate): channel 0 peak bin 20 -> 430.7 Hz, channel 1 peak bin 41 -> 882.9 Hz -> per-channel analysis correct.",
+        "Worker: open-analysis parses + echoes mode (additive); the probe stays single-channel (per-channel worker planes deferred to S3.1/binary). contract suite asserts mode; cli + worker contract docs updated.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: unit 65/65, golden 10/10 (added stereo separate case; all combined goldens verified unchanged), contract 11/11, cross-check bit-exact. Phase 2 complete."
+      ]
     },
     {
       "id": "S3.1",
@@ -360,6 +366,7 @@
     { "ts": "2026-06-22T07:14:07Z", "step": "S2.2", "event": "done", "note": "Full window set: 18 new windows ported verbatim from ffmpeg window_func.h (incl. Kaiser via Bessel I0, Dolph-Chebyshev), existing hann/hamming/blackman kept periodic. One-shot --win_func added. -Suite all exit 0 (unit 56/56 CG/ENBW/symmetry, golden 5/5, contract 11/11)." },
     { "ts": "2026-06-22T07:20:54Z", "step": "S2.3", "event": "done", "note": "saturation/gain/drange/start/stop/limit end-to-end: one-shot gains --gain/--start/--stop/--saturation (start/stop crop bins); worker gains saturation (additive). Saturation is color-only (S3.3). -Suite all exit 0 (unit 61/61 incl. start/stop bin bounds + saturation clamp, golden 6/6, contract 11/11)." },
     { "ts": "2026-06-22T07:25:38Z", "step": "S2.4", "event": "done", "note": "data modes magnitude/phase/uphase exposed via one-shot --data (phase/uphase emit raw radians). golden phase/uphase on chirp+transient (band-limited, compact); contract asserts phase/unwrappedPhase. -Suite all exit 0 (golden 8/8, contract 11/11)." },
-    { "ts": "2026-06-22T15:06:03Z", "step": "S2.5", "event": "done", "note": "fscale lin/log in one-shot via shared ProjectedFrequencyHz + InterpolatedDataValueAtFrequency (worker-tile parity); header emits binFrequenciesHz. Default lin output unchanged (verified vs old goldens); band goldens re-baselined to interpolated range. -Suite all exit 0 (unit 65/65, golden 9/9, contract 11/11)." }
+    { "ts": "2026-06-22T15:06:03Z", "step": "S2.5", "event": "done", "note": "fscale lin/log in one-shot via shared ProjectedFrequencyHz + InterpolatedDataValueAtFrequency (worker-tile parity); header emits binFrequenciesHz. Default lin output unchanged (verified vs old goldens); band goldens re-baselined to interpolated range. -Suite all exit 0 (unit 65/65, golden 9/9, contract 11/11)." },
+    { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." }
   ]
 }

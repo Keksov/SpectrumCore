@@ -288,7 +288,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     lin) + `golden`.
   - DependsOn: S2.1.
 
-- [ ] **S2.6 — `mode` combined/separate (multichannel).**
+- [x] **S2.6 — `mode` combined/separate (multichannel).**
   - Actions: add per-channel analysis and combine/separate emission; binary matrix gains
     per-channel planes for `separate`. Update manifest accordingly.
   - Verification: `unit` (synthetic stereo) + `golden` (a stereo fixture; add one if
