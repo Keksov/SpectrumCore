@@ -361,30 +361,221 @@ begin
     AConfig.Saturation := SATURATION_MAX;
 end;
 
+function WindowBesselI0(AX: Double): Double;
+{ Modified Bessel function of the first kind, order 0 (series). Used by Kaiser. }
+var
+  Sum, Term, Y: Double;
+  K: Integer;
+begin
+  Y := (AX * AX) / 4.0;
+  Term := 1.0;
+  Sum := 1.0;
+  K := 1;
+  while K <= 200 do
+  begin
+    Term := Term * (Y / (K * K));
+    Sum := Sum + Term;
+    if Term < (1e-16 * Sum) then
+      Break;
+    Inc(K);
+  end;
+  Result := Sum;
+end;
+
+function WindowSinc(AX: Double): Double;
+begin
+  if AX = 0.0 then
+    Result := 1.0
+  else
+    Result := Sin(Pi * AX) / (Pi * AX);
+end;
+
 procedure BuildAnalysisWindowLut(AWindowFunc: TAnalysisWindowFunc;
   AWindowSize: Integer; var AWindow: array of Single);
+{ Window LUTs. hann/hamming/blackman keep the project's periodic (n/N) convention
+  (R5A-validated, golden-locked). The S2.2 windows are ported verbatim from ffmpeg
+  libavfilter/window_func.h generate_window_func() (symmetric n/(N-1) convention,
+  ffmpeg coefficients). }
 var
-  Index: Integer;
-  Theta: Double;
+  Index, N, NM1, J: Integer;
+  Theta, M, X, AbsX, V, KScale, KX, B, C, T, SumV, Norm: Double;
 begin
   if Length(AWindow) <> AWindowSize then
     raise Exception.Create('analysis window buffer length mismatch');
 
-  for Index := 0 to AWindowSize - 1 do
-  begin
-    Theta := 2.0 * Pi * Index / AWindowSize;
-    case AWindowFunc of
-      awfHann:
-        AWindow[Index] := 0.5 - 0.5 * Cos(Theta);
-      awfHamming:
-        AWindow[Index] := 0.54 - 0.46 * Cos(Theta);
-      awfBlackman:
-        AWindow[Index] := 0.42 - 0.5 * Cos(Theta) + 0.08 * Cos(2.0 * Theta);
-    else
-      raise Exception.CreateFmt(
-        'analysis win_func LUT not implemented yet (added in S2.2): %s',
-        [AnalysisWindowFuncName(AWindowFunc)]);
-    end;
+  N := AWindowSize;
+  NM1 := N - 1;
+
+  case AWindowFunc of
+    awfHann, awfHamming, awfBlackman:
+      for Index := 0 to N - 1 do
+      begin
+        Theta := 2.0 * Pi * Index / N;
+        case AWindowFunc of
+          awfHann:     AWindow[Index] := 0.5 - 0.5 * Cos(Theta);
+          awfHamming:  AWindow[Index] := 0.54 - 0.46 * Cos(Theta);
+          awfBlackman: AWindow[Index] := 0.42 - 0.5 * Cos(Theta) + 0.08 * Cos(2.0 * Theta);
+        end;
+      end;
+
+    awfRect:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 1.0;
+
+    awfBartlett:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 1.0 - Abs((Index - NM1 / 2.0) / (NM1 / 2.0));
+
+    awfWelch:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 1.0 - Sqr((Index - NM1 / 2.0) / (NM1 / 2.0));
+
+    awfFlattop:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 1.0
+          - 1.985844164102 * Cos( 2.0 * Pi * Index / NM1)
+          + 1.791176438506 * Cos( 4.0 * Pi * Index / NM1)
+          - 1.282075284005 * Cos( 6.0 * Pi * Index / NM1)
+          + 0.667777530266 * Cos( 8.0 * Pi * Index / NM1)
+          - 0.240160796576 * Cos(10.0 * Pi * Index / NM1)
+          + 0.056656381764 * Cos(12.0 * Pi * Index / NM1)
+          - 0.008134974479 * Cos(14.0 * Pi * Index / NM1)
+          + 0.000624544650 * Cos(16.0 * Pi * Index / NM1)
+          - 0.000019808998 * Cos(18.0 * Pi * Index / NM1)
+          + 0.000000132974 * Cos(20.0 * Pi * Index / NM1);
+
+    awfBHarris:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 0.35875 - 0.48829 * Cos(2.0 * Pi * Index / NM1)
+          + 0.14128 * Cos(4.0 * Pi * Index / NM1) - 0.01168 * Cos(6.0 * Pi * Index / NM1);
+
+    awfBNuttall:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 0.3635819 - 0.4891775 * Cos(2.0 * Pi * Index / NM1)
+          + 0.1365995 * Cos(4.0 * Pi * Index / NM1) - 0.0106411 * Cos(6.0 * Pi * Index / NM1);
+
+    awfBHann:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 0.62 - 0.48 * Abs(Index / NM1 - 0.5)
+          - 0.38 * Cos(2.0 * Pi * Index / NM1);
+
+    awfSine:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := Sin(Pi * Index / NM1);
+
+    awfNuttall:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := 0.355768 - 0.487396 * Cos(2.0 * Pi * Index / NM1)
+          + 0.144232 * Cos(4.0 * Pi * Index / NM1) - 0.012604 * Cos(6.0 * Pi * Index / NM1);
+
+    awfLanczos:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := WindowSinc((2.0 * Index) / NM1 - 1.0);
+
+    awfGauss:
+      for Index := 0 to N - 1 do
+        AWindow[Index] := Exp(-0.5 * Sqr((Index - (NM1 div 2)) / (0.4 * NM1 / 2.0)));
+
+    awfTukey:
+      begin
+        M := NM1 / 2.0;
+        for Index := 0 to N - 1 do
+        begin
+          if Abs(Index - M) >= 0.3 * M then
+            AWindow[Index] := 0.5 * (1.0 + Cos((Pi * (Abs(Index - M) - 0.3 * M)) / (0.7 * M)))
+          else
+            AWindow[Index] := 1.0;
+        end;
+      end;
+
+    awfDolph:
+      begin
+        B := Cosh(7.6009022095419887 / NM1);
+        C := 1.0 - 1.0 / (B * B);
+        Norm := 0.0;
+        Index := NM1 div 2;
+        while Index >= 0 do
+        begin
+          if Index = 0 then SumV := 1.0 else SumV := 0.0;
+          B := 1.0; T := 1.0; J := 1;
+          while (J <= Index) and (SumV <> T) do
+          begin
+            T := SumV;
+            B := B * (C * (N - Index - J) * (1.0 / J));
+            SumV := SumV + B;
+            B := B * ((Index - J) * (1.0 / J));
+            Inc(J);
+          end;
+          SumV := SumV / (N - 1 - Index);
+          if Norm = 0.0 then Norm := SumV;
+          SumV := SumV / Norm;
+          AWindow[Index] := SumV;
+          AWindow[N - 1 - Index] := SumV;
+          Dec(Index);
+        end;
+      end;
+
+    awfCauchy:
+      for Index := 0 to N - 1 do
+      begin
+        X := 2.0 * ((Index / NM1) - 0.5);
+        if (X <= -0.5) or (X >= 0.5) then
+          AWindow[Index] := 0.0
+        else
+        begin
+          V := Abs(1.0 / (1.0 + 64.0 * X * X));
+          if V > 1.0 then V := 1.0;
+          AWindow[Index] := V;
+        end;
+      end;
+
+    awfParzen:
+      for Index := 0 to N - 1 do
+      begin
+        X := 2.0 * ((Index / NM1) - 0.5);
+        if (X > 0.25) and (X <= 0.5) then
+          AWindow[Index] := -2.0 * IntPower(-1.0 + 2.0 * X, 3)
+        else if (X >= -0.5) and (X < -0.25) then
+          AWindow[Index] := 2.0 * IntPower(1.0 + 2.0 * X, 3)
+        else if (X >= -0.25) and (X < 0.0) then
+          AWindow[Index] := 1.0 - 24.0 * X * X - 48.0 * X * X * X
+        else if (X >= 0.0) and (X <= 0.25) then
+          AWindow[Index] := 1.0 - 24.0 * X * X + 48.0 * X * X * X
+        else
+          AWindow[Index] := 0.0;
+      end;
+
+    awfPoisson:
+      for Index := 0 to N - 1 do
+      begin
+        X := 2.0 * ((Index / NM1) - 0.5);
+        if (X >= 0.0) and (X <= 0.5) then
+          AWindow[Index] := Exp(-6.0 * X)
+        else if (X < 0.0) and (X >= -0.5) then
+          AWindow[Index] := Exp(6.0 * X)
+        else
+          AWindow[Index] := 0.0;
+      end;
+
+    awfBohman:
+      for Index := 0 to N - 1 do
+      begin
+        X := 2.0 * (Index / NM1) - 1.0;
+        AbsX := Abs(X);
+        AWindow[Index] := (1.0 - AbsX) * Cos(Pi * AbsX) + (1.0 / Pi) * Sin(Pi * AbsX);
+      end;
+
+    awfKaiser:
+      begin
+        KScale := 1.0 / WindowBesselI0(12.0);
+        KX := 2.0 / NM1;
+        for Index := 0 to N - 1 do
+          AWindow[Index] := WindowBesselI0(12.0 * Sqrt(1.0 - Sqr(Index * KX - 1.0))) * KScale;
+      end;
+
+  else
+    raise Exception.CreateFmt('analysis win_func LUT not implemented: %s',
+      [AnalysisWindowFuncName(AWindowFunc)]);
   end;
 end;
 

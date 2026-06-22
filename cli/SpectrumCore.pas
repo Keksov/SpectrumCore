@@ -31,6 +31,7 @@ type
     WindowSize: Integer;
     HopSize:    Integer;
     ChannelIdx: Integer;
+    WinFunc:    TAnalysisWindowFunc;
     DbFloor:    Single;
     DbCeil:     Single;
     ScaleMode:  TCliScaleMode;           { db (normalized) | linear (raw) | scaled (family) }
@@ -52,6 +53,10 @@ begin
   WriteLn('  --window  <n>       FFT window size (power of 2; default: 2048)');
   WriteLn('  --hop     <n>       Hop size in samples (default: window/4)');
   WriteLn('  --channel <n>       Channel index, 0-based (default: 0)');
+  WriteLn('  --win_func <w>     Window function: hann, hamming, blackman, rect, bartlett,');
+  WriteLn('                      welch, flattop, bharris, bnuttall, bhann, sine, nuttall,');
+  WriteLn('                      lanczos, gauss, tukey, dolph, cauchy, parzen, poisson,');
+  WriteLn('                      bohman, kaiser  (default: hann)');
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
@@ -76,6 +81,7 @@ begin
   AArgs.WindowSize := DEFAULT_WINDOW;
   AArgs.HopSize    := -1;   { -1 = use window/4 }
   AArgs.ChannelIdx := 0;
+  AArgs.WinFunc    := awfHann;
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
   AArgs.ScaleMode  := csmDb;
@@ -121,6 +127,16 @@ begin
       Val(ParamStr(i), IntV, Code);
       if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --channel must be an integer'); Result := 1; Exit; end;
       AArgs.ChannelIdx := IntV;
+    end
+    else if s = '--win_func' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --win_func requires a value'); Result := 1; Exit; end;
+      try
+        AArgs.WinFunc := ParseAnalysisWindowFunc(ParamStr(i));
+      except
+        on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
+      end;
     end
     else if s = '--scale' then
     begin
@@ -261,7 +277,7 @@ begin
   Result.WindowSize := AArgs.WindowSize;
   Result.HopSize    := AArgs.HopSize;
   Result.ChannelIdx := AArgs.ChannelIdx;
-  Result.WindowFunc := awfHann;        { CLI uses a Hann window (unchanged) }
+  Result.WindowFunc := AArgs.WinFunc;
   Result.DataMode   := admMagnitude;
   if AArgs.ScaleMode = csmScaled then
     Result.IntensityScale := AArgs.Scale

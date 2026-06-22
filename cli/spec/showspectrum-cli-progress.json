@@ -147,14 +147,20 @@
       "id": "S2.2",
       "phase": 2,
       "title": "Full window-function set",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S1.3"],
-      "artifacts": ["cli/core/SpectrumCoreStft.pas", "cli/core/SpectrumCoreAnalysisConfig.pas"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/tests/golden/sine440-oneshot-kaiser-w512-h512.jsonl"],
       "verify": "unit (coherent gain + ENBW per window) + structural (lobe behaviour vs ffmpeg) + golden",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T07:08:00Z",
+      "finishedAt": "2026-06-22T07:14:07Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "BuildAnalysisWindowLut now implements all 21 windows. The new 18 (rect/bartlett/welch/flattop/bharris/bnuttall/bhann/sine/nuttall/lanczos/gauss/tukey/dolph/cauchy/parzen/poisson/bohman/kaiser) are ported verbatim from ffmpeg libavfilter/window_func.h (symmetric n/(N-1) convention, ffmpeg coefficients). Added WindowBesselI0 (Kaiser) and WindowSinc (Lanczos); Parzen uses IntPower for the cubes.",
+        "CONVENTION NOTE: existing hann/hamming/blackman keep the project's periodic (n/N) convention (R5A-validated, golden-locked); the new windows use ffmpeg's symmetric convention. At N=2048 the periodic/symmetric difference is O(1/N) and within structural tolerance.",
+        "One-shot exposes --win_func (cli-contract.md updated); worker already accepted win_func.",
+        "unit (primary gate) 56/56: coherent gain (rect 1.0, hann 0.5, hamming 0.54, bartlett ~0.5, welch ~2/3, sine ~2/pi, bharris ~0.35875, nuttall ~0.3558, flattop ~1.0), ENBW (rect 1.0, hann 1.5), symmetry for the ffmpeg windows, kaiser/dolph/tukey center values.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: golden 5/5 (added compact kaiser case), contract 11/11, cross-check bit-exact. No ffmpeg per-window raster reference exists locally; structural lobe parity deferred (golden+closed-form unit primary per D6)."
+      ]
     },
     {
       "id": "S2.3",
@@ -333,6 +339,7 @@
     { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." },
     { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." },
     { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." },
-    { "ts": "2026-06-22T07:03:04Z", "step": "S2.1", "event": "done", "note": "Intensity scale family (lin/sqrt/cbrt/log/4thrt/5thrt) ported from ffmpeg get_iscale into MagnitudeToConfiguredScaled (single source); exposed via one-shot --scale + worker scale/scaled (additive). -Suite all exit 0 (unit 34/34 closed-form, golden 4/4, contract 11/11)." }
+    { "ts": "2026-06-22T07:03:04Z", "step": "S2.1", "event": "done", "note": "Intensity scale family (lin/sqrt/cbrt/log/4thrt/5thrt) ported from ffmpeg get_iscale into MagnitudeToConfiguredScaled (single source); exposed via one-shot --scale + worker scale/scaled (additive). -Suite all exit 0 (unit 34/34 closed-form, golden 4/4, contract 11/11)." },
+    { "ts": "2026-06-22T07:14:07Z", "step": "S2.2", "event": "done", "note": "Full window set: 18 new windows ported verbatim from ffmpeg window_func.h (incl. Kaiser via Bessel I0, Dolph-Chebyshev), existing hann/hamming/blackman kept periodic. One-shot --win_func added. -Suite all exit 0 (unit 56/56 CG/ENBW/symmetry, golden 5/5, contract 11/11)." }
   ]
 }

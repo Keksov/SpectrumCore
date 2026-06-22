@@ -14,6 +14,7 @@ SpectrumCore.exe [options]
 | `--window <n>` | integer | 2048 | FFT window size (must be power of 2; range: 256–16384) |
 | `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |
 | `--channel <n>` | integer | 0 | Channel index (0 = first) |
+| `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser` |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |

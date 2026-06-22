@@ -254,7 +254,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     expected); `golden`.
   - DependsOn: S1.3.
 
-- [ ] **S2.2 — Full window-function set.**
+- [x] **S2.2 — Full window-function set.**
   - Actions: add LUTs for the ffmpeg parity windows (e.g. rect, bartlett, hann(ing),
     hamming, blackman, welch, flattop, bharris, bnuttall, bhann, sine, nuttall, lanczos,
     gauss, tukey, dolph, cauchy, parzen, poisson, bohman, kaiser) in

@@ -47,10 +47,50 @@ begin
   end;
 end;
 
+function WinMean(const W: array of Single): Double;
+var
+  I: Integer;
+  S: Double;
+begin
+  S := 0.0;
+  for I := 0 to High(W) do
+    S := S + W[I];
+  Result := S / Length(W);
+end;
+
+function WinEnbw(const W: array of Single): Double;
+var
+  I: Integer;
+  S, S2: Double;
+begin
+  S := 0.0; S2 := 0.0;
+  for I := 0 to High(W) do
+  begin
+    S := S + W[I];
+    S2 := S2 + (W[I] * W[I]);
+  end;
+  Result := Length(W) * S2 / (S * S);
+end;
+
+function WinSymmetric(const W: array of Single): Boolean;
+var
+  I, M: Integer;
+begin
+  M := Length(W);
+  Result := True;
+  for I := 0 to M - 1 do
+    if Abs(W[I] - W[M - 1 - I]) > 1e-5 then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
 var
   Cfg: TSpectrumAnalysisConfig;
   Cfg2: TSpectrumAnalysisConfig;
   LinV, SqrtV, CbrtV: Double;
+  Win: array of Single;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -130,6 +170,44 @@ begin
   Cfg2.IntensityScale := aisLinear;
   CheckNear(1.0, MagnitudeToConfiguredScaled(Cfg2, 10.0), 1e-6, 'scale lin clamps to 1.0 above ceiling');
   CheckNear(0.0, MagnitudeToConfiguredScaled(Cfg2, 0.0), 1e-6, 'scale lin -> 0 at/below floor');
+
+  { S2.2 window LUTs: coherent gain / ENBW / symmetry. Existing 3 are periodic
+    (n/N); the new windows are ffmpeg-exact (symmetric n/(N-1)). }
+  SetLength(Win, 2048);
+  BuildAnalysisWindowLut(awfRect, 2048, Win);
+  CheckNear(1.0, WinMean(Win), 1e-6, 'rect coherent gain 1.0');
+  CheckNear(1.0, WinEnbw(Win), 1e-6, 'rect ENBW 1.0');
+  BuildAnalysisWindowLut(awfHann, 2048, Win);
+  CheckNear(0.5, WinMean(Win), 1e-4, 'hann coherent gain 0.5 (periodic)');
+  CheckNear(1.5, WinEnbw(Win), 1e-3, 'hann ENBW 1.5 (periodic)');
+  BuildAnalysisWindowLut(awfHamming, 2048, Win);
+  CheckNear(0.54, WinMean(Win), 1e-4, 'hamming coherent gain 0.54 (periodic)');
+  BuildAnalysisWindowLut(awfBartlett, 2048, Win);
+  CheckNear(0.5, WinMean(Win), 2e-3, 'bartlett coherent gain ~0.5');
+  Check(WinSymmetric(Win), 'bartlett symmetric');
+  BuildAnalysisWindowLut(awfWelch, 2048, Win);
+  CheckNear(2.0 / 3.0, WinMean(Win), 5e-3, 'welch coherent gain ~0.667');
+  BuildAnalysisWindowLut(awfSine, 2048, Win);
+  CheckNear(2.0 / Pi, WinMean(Win), 5e-3, 'sine coherent gain ~0.637');
+  Check(WinSymmetric(Win), 'sine symmetric');
+  BuildAnalysisWindowLut(awfBHarris, 2048, Win);
+  CheckNear(0.35875, WinMean(Win), 3e-3, 'blackman-harris coherent gain ~0.35875');
+  Check(WinSymmetric(Win), 'bharris symmetric');
+  BuildAnalysisWindowLut(awfNuttall, 2048, Win);
+  CheckNear(0.355768, WinMean(Win), 3e-3, 'nuttall coherent gain ~0.3558');
+  BuildAnalysisWindowLut(awfFlattop, 2048, Win);
+  CheckNear(1.0, WinMean(Win), 1e-2, 'flattop coherent gain ~1.0');
+  Check(WinSymmetric(Win), 'flattop symmetric');
+  BuildAnalysisWindowLut(awfTukey, 2048, Win);
+  Check(WinSymmetric(Win), 'tukey symmetric');
+  CheckNear(1.0, Win[1023], 1e-6, 'tukey center 1.0 (flat top)');
+  BuildAnalysisWindowLut(awfKaiser, 2048, Win);
+  Check(WinSymmetric(Win), 'kaiser symmetric');
+  CheckNear(1.0, Win[1023], 2e-3, 'kaiser center ~1.0');
+  Check((Win[0] > 0.0) and (Win[0] < 0.05), 'kaiser endpoint small positive');
+  BuildAnalysisWindowLut(awfDolph, 2048, Win);
+  Check(WinSymmetric(Win), 'dolph symmetric');
+  CheckNear(1.0, Win[1023], 1e-2, 'dolph center normalized ~1.0');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));
