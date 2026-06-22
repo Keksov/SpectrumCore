@@ -411,6 +411,7 @@ begin
   Write(',"frequencyGain":', JsonFloat(AAnalysis.Config.FrequencyGain));
   Write(',"drange":', JsonFloat(AAnalysis.Config.DynamicRangeDb));
   Write(',"limit":', JsonFloat(AAnalysis.Config.LimitDb));
+  Write(',"saturation":', JsonFloat(AAnalysis.Config.Saturation));
   Write(',"binding":"');
   if FFTWF_BINDING_AVAILABLE then
     Write('native-static')
@@ -923,6 +924,8 @@ begin
       Config.DynamicRangeDb := JsonFloatValue(AObj, 'drange', Config.DynamicRangeDb);
     if JsonHas(AObj, 'limit') then
       Config.LimitDb := JsonFloatValue(AObj, 'limit', Config.LimitDb);
+    if JsonHas(AObj, 'saturation') then
+      Config.Saturation := JsonFloatValue(AObj, 'saturation', Config.Saturation);
 
     NewAnalysis := TFftwAnalysis.Create(Config);
     if Assigned(Current) then

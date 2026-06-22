@@ -34,6 +34,10 @@ type
     WinFunc:    TAnalysisWindowFunc;
     DbFloor:    Single;
     DbCeil:     Single;
+    Gain:       Single;
+    StartHz:    Single;
+    StopHz:     Single;
+    Saturation: Single;
     ScaleMode:  TCliScaleMode;           { db (normalized) | linear (raw) | scaled (family) }
     Scale:      TAnalysisIntensityScale; { used when ScaleMode = csmScaled }
     ScaleName:  string;                  { token echoed in the header }
@@ -60,6 +64,10 @@ begin
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
+  WriteLn('  --gain    <f>       Linear magnitude gain before dB/scale (default: 1.0)');
+  WriteLn('  --start   <hz>      Low frequency bound in Hz (default: 0 = DC)');
+  WriteLn('  --stop    <hz>      High frequency bound in Hz (default: 0 = Nyquist)');
+  WriteLn('  --saturation <f>   Color saturation for the optional palette stage (default: 1.0)');
   WriteLn('  --format  <fmt>     Output format: jsonl  (default: jsonl)');
   WriteLn('');
   WriteLn('Output (stdout, JSON-lines):');
@@ -84,6 +92,10 @@ begin
   AArgs.WinFunc    := awfHann;
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
+  AArgs.Gain       := 1.0;
+  AArgs.StartHz    := 0.0;
+  AArgs.StopHz     := 0.0;
+  AArgs.Saturation := 1.0;
   AArgs.ScaleMode  := csmDb;
   AArgs.Scale      := aisLog;
   AArgs.ScaleName  := 'db';
@@ -177,6 +189,38 @@ begin
       Val(ParamStr(i), FltV, Code);
       if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --db-ceil must be a number'); Result := 1; Exit; end;
       AArgs.DbCeil := FltV;
+    end
+    else if s = '--gain' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --gain requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --gain must be a number'); Result := 1; Exit; end;
+      AArgs.Gain := FltV;
+    end
+    else if s = '--start' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --start requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --start must be a number'); Result := 1; Exit; end;
+      AArgs.StartHz := FltV;
+    end
+    else if s = '--stop' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --stop requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --stop must be a number'); Result := 1; Exit; end;
+      AArgs.StopHz := FltV;
+    end
+    else if s = '--saturation' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --saturation requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), FltV, Code);
+      if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --saturation must be a number'); Result := 1; Exit; end;
+      AArgs.Saturation := FltV;
     end
     else if s = '--format' then
     begin
@@ -283,6 +327,10 @@ begin
     Result.IntensityScale := AArgs.Scale
   else
     Result.IntensityScale := aisLog;
+  Result.Gain             := AArgs.Gain;
+  Result.StartFrequencyHz := AArgs.StartHz;
+  Result.StopFrequencyHz  := AArgs.StopHz;
+  Result.Saturation       := AArgs.Saturation;
   { Map db-floor/db-ceil onto the shared projection dynamic range: limit = ceiling,
     dynamic range = ceiling - floor. Used by both the dB (log) normalization and the
     scale family's linear [dmin,dmax] window. }
@@ -298,6 +346,8 @@ var
   Analysis: TFftwAnalysis;
   FrameIdx: Integer;
   BinIdx:   Integer;
+  BinStart: Integer;
+  BinCount: Integer;
   Bins:     array of Single;
   Mag:      Single;
 begin
@@ -346,21 +396,28 @@ begin
   end;
 
   try
-    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, Analysis.SpectrumSize);
+    { Crop the emitted bins to the configured [start,stop] frequency window.
+      Defaults (start=0, stop=0) resolve to the full [0, Nyquist] range. }
+    BinStart := 0;
+    BinCount := Analysis.SpectrumSize;
+    ApplyConfiguredFrequencyBounds(Cfg, Analysis.SampleRate, Analysis.SpectrumSize,
+      Args.WindowSize, BinStart, BinCount);
 
-    SetLength(Bins, Analysis.SpectrumSize);
+    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, BinCount);
+
+    SetLength(Bins, BinCount);
     for FrameIdx := 0 to Analysis.FrameCount - 1 do
     begin
-      for BinIdx := 0 to Analysis.SpectrumSize - 1 do
+      for BinIdx := 0 to BinCount - 1 do
       begin
-        Mag := Analysis.MagnitudeAt(FrameIdx, BinIdx);
+        Mag := Analysis.MagnitudeAt(FrameIdx, BinStart + BinIdx);
         case Args.ScaleMode of
           csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
           csmLinear: Bins[BinIdx] := Mag;
           csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(Cfg, Mag);
         end;
       end;
-      WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], Analysis.SpectrumSize);
+      WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], BinCount);
     end;
 
     WriteFooter(Analysis.FrameCount, Analysis.DurationSec);

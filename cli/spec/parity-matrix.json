@@ -39,6 +39,15 @@
       "format": "jsonl",
       "golden": "sine440-oneshot-kaiser-w512-h512.jsonl",
       "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "sine440-oneshot-gain2-band300-1000-w512",
+      "target": "oneshot",
+      "fixture": "sine440_1s_mono_44k.wav",
+      "args": ["--window", "512", "--hop", "512", "--gain", "2", "--start", "300", "--stop", "1000", "--scale", "db"],
+      "format": "jsonl",
+      "golden": "sine440-oneshot-gain2-band300-1000-w512.jsonl",
+      "toleranceProfile": "jsonl-db"
     }
   ]
 }

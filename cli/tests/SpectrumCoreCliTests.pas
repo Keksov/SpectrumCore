@@ -91,6 +91,7 @@ var
   Cfg2: TSpectrumAnalysisConfig;
   LinV, SqrtV, CbrtV: Double;
   Win: array of Single;
+  BinStart, BinCount: Integer;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -208,6 +209,27 @@ begin
   BuildAnalysisWindowLut(awfDolph, 2048, Win);
   Check(WinSymmetric(Win), 'dolph symmetric');
   CheckNear(1.0, Win[1023], 1e-2, 'dolph center normalized ~1.0');
+
+  { S2.3 start/stop frequency clamp (closed form) + saturation clamp }
+  Cfg2 := DefaultSpectrumAnalysisConfig;
+  Cfg2.StartFrequencyHz := 1000.0;
+  Cfg2.StopFrequencyHz := 2000.0;
+  BinStart := 0; BinCount := 1025;
+  ApplyConfiguredFrequencyBounds(Cfg2, 44100, 1025, 2048, BinStart, BinCount);
+  Check(BinStart = 46, 'start 1000 Hz -> binStart 46 (44100/2048)');
+  Check(BinCount = 48, 'stop 2000 Hz -> binCount 48');
+  Cfg2 := DefaultSpectrumAnalysisConfig;
+  BinStart := 0; BinCount := 1025;
+  ApplyConfiguredFrequencyBounds(Cfg2, 44100, 1025, 2048, BinStart, BinCount);
+  Check((BinStart = 0) and (BinCount = 1025), 'default start/stop -> full [0,Nyquist] range');
+  Cfg2 := DefaultSpectrumAnalysisConfig;
+  Cfg2.Saturation := 50.0;
+  NormalizeSpectrumAnalysisConfig(Cfg2);
+  CheckNear(10.0, Cfg2.Saturation, 1e-6, 'saturation clamps to +10');
+  Cfg2 := DefaultSpectrumAnalysisConfig;
+  Cfg2.Saturation := -50.0;
+  NormalizeSpectrumAnalysisConfig(Cfg2);
+  CheckNear(-10.0, Cfg2.Saturation, 1e-6, 'saturation clamps to -10');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));

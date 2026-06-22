@@ -271,7 +271,7 @@ function Invoke-ContractSuite {
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'ping' })) 'ping' @('cmd') $fail
 
             $open = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0 }
-            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $open) 'open-analysis' @('sampleRate','frameCount','binCount','windowSize','scale') $fail
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $open) 'open-analysis' @('sampleRate','frameCount','binCount','windowSize','scale','saturation') $fail
 
             $pq = [ordered]@{ cmd = 'point-query'; analysisId = 'c1'; timeSec = 0.5; frequencyHz = 440.0 }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $pq) 'point-query' @('value','magnitude','normalized','scaled','binHz','frameIndex') $fail

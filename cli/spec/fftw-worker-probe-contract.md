@@ -29,13 +29,13 @@ Response:
 Request:
 
 ```json
-{"cmd":"open-analysis","analysisId":"a1","input":"input.wav","window":2048,"hop":512,"channel":0,"overlap":0.75,"win_func":"hann","data":"magnitude","fscale":"log","scale":"sqrt","start":80.0,"stop":4000.0,"gain":1.0,"frequencyGain":0.0,"drange":120.0,"limit":0.0}
+{"cmd":"open-analysis","analysisId":"a1","input":"input.wav","window":2048,"hop":512,"channel":0,"overlap":0.75,"win_func":"hann","data":"magnitude","fscale":"log","scale":"sqrt","start":80.0,"stop":4000.0,"gain":1.0,"frequencyGain":0.0,"drange":120.0,"limit":0.0,"saturation":1.0}
 ```
 
 Response:
 
 ```json
-{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"hopSize":512,"overlap":0.75,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.0,"stopHz":4000.0,"gain":1.0,"frequencyGain":0.0,"drange":120.0,"limit":0.0,"binding":"native-static","frameCount":83,"binCount":1025,"durationS":1.0}
+{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"hopSize":512,"overlap":0.75,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.0,"stopHz":4000.0,"gain":1.0,"frequencyGain":0.0,"drange":120.0,"limit":0.0,"saturation":1.0,"binding":"native-static","frameCount":83,"binCount":1025,"durationS":1.0}
 ```
 
 ### `point-query`
@@ -192,7 +192,8 @@ Response:
 - With `data=reassign`, tile values and `value` / `meanValue` / `peakValue` fields come from a worker-owned reassigned-magnitude buffer populated by time/frequency correction math; `area-query` peak selection is mode-aware in this mode, while `magnitude`, `db`, `displayDb`, `normalized`, `meanMagnitude`, `maxMagnitude`, and `maxDb` remain anchored to the canonical magnitude store.
 - With `data=phase`, tile values and `value` fields use wrapped radians in `[-pi, pi]`; with `data=uphase`, values use frequency-axis unwrapped radians for the same underlying frames.
 - `frequencyGain` follows the Audacity-style frequency-dependent dB shaping idea: lower-than-1kHz bins are attenuated and higher-than-1kHz bins are boosted in display-oriented fields, without changing canonical magnitudes.
-- Supported analysis-affecting options in this probe: `window`, `hop`, `overlap`, `channel`, `win_func`, `data`, `fscale`, `scale`, `start`, `stop`, `gain`, `frequencyGain`, `drange`, `limit`.
+- Supported analysis-affecting options in this probe: `window`, `hop`, `overlap`, `channel`, `win_func`, `data`, `fscale`, `scale`, `start`, `stop`, `gain`, `frequencyGain`, `drange`, `limit`, `saturation`.
+- `saturation` is carried through config and echoed by `open-analysis`; it affects only the optional palette->RGB stage, not the canonical numeric fields.
 - `scale` selects the intensity scale family (`lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt`); `point-query` reports the mapped value as `scaled` (ffmpeg `get_iscale` parity; `log` equals `normalized`). It does not change the canonical `magnitude`/`db` fields.
 - Repeated overlapping `get-tile` requests now reuse product-local viewport-cache rules derived from Audacity `SpecCache` (`Matches`, `findCorrection`, `fillWhere`) to avoid recomputing unchanged frame rows.
 - The first concrete AVTX product hook is `MDCT/IMDCT` exposure through `aux-transform`, and the first higher-level AVTX product capability is `mdct-edit-preview`; `DCT/DST` ride on the same auxiliary request surface, but FFTW remains the primary spectral/query backend.

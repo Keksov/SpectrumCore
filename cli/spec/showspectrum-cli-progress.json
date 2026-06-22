@@ -166,14 +166,20 @@
       "id": "S2.3",
       "phase": 2,
       "title": "saturation/gain/drange/start/stop/limit end-to-end",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S2.1"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/tests/golden/sine440-oneshot-gain2-band300-1000-w512.jsonl"],
       "verify": "unit + structural (start/stop clamp, drange compression) + golden",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T07:14:07Z",
+      "finishedAt": "2026-06-22T07:20:54Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "One-shot now exposes --gain, --start, --stop, --saturation (cli-contract.md updated). gain/drange/limit feed the shared projection; start/stop crop the emitted bins via ApplyConfiguredFrequencyBounds (default 0/0 -> full [0,Nyquist], golden-safe). drange/limit set via db-floor/db-ceil (limit=ceil, drange=ceil-floor).",
+        "Worker: gain/drange/limit/start/stop already wired; added saturation parse + open-analysis echo (additive). fftw-worker-probe-contract.md updated; contract suite asserts scale+saturation.",
+        "Saturation has no effect on the canonical numeric matrix (ffmpeg applies it to chroma only); it is carried through config and consumed by the optional palette stage in S3.3. NormalizeSpectrumAnalysisConfig clamps it to [-10,10].",
+        "unit 61/61: start 1000 Hz -> binStart 46, stop 2000 Hz -> binCount 48 (44100/2048), default -> full range, saturation clamps to +/-10, gain doubling -> +6.02 dB.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: golden 6/6 (added tiny gain2+band[300,1000] case, 13 KB), contract 11/11, cross-check bit-exact."
+      ]
     },
     {
       "id": "S2.4",
@@ -340,6 +346,7 @@
     { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." },
     { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." },
     { "ts": "2026-06-22T07:03:04Z", "step": "S2.1", "event": "done", "note": "Intensity scale family (lin/sqrt/cbrt/log/4thrt/5thrt) ported from ffmpeg get_iscale into MagnitudeToConfiguredScaled (single source); exposed via one-shot --scale + worker scale/scaled (additive). -Suite all exit 0 (unit 34/34 closed-form, golden 4/4, contract 11/11)." },
-    { "ts": "2026-06-22T07:14:07Z", "step": "S2.2", "event": "done", "note": "Full window set: 18 new windows ported verbatim from ffmpeg window_func.h (incl. Kaiser via Bessel I0, Dolph-Chebyshev), existing hann/hamming/blackman kept periodic. One-shot --win_func added. -Suite all exit 0 (unit 56/56 CG/ENBW/symmetry, golden 5/5, contract 11/11)." }
+    { "ts": "2026-06-22T07:14:07Z", "step": "S2.2", "event": "done", "note": "Full window set: 18 new windows ported verbatim from ffmpeg window_func.h (incl. Kaiser via Bessel I0, Dolph-Chebyshev), existing hann/hamming/blackman kept periodic. One-shot --win_func added. -Suite all exit 0 (unit 56/56 CG/ENBW/symmetry, golden 5/5, contract 11/11)." },
+    { "ts": "2026-06-22T07:20:54Z", "step": "S2.3", "event": "done", "note": "saturation/gain/drange/start/stop/limit end-to-end: one-shot gains --gain/--start/--stop/--saturation (start/stop crop bins); worker gains saturation (additive). Saturation is color-only (S3.3). -Suite all exit 0 (unit 61/61 incl. start/stop bin bounds + saturation clamp, golden 6/6, contract 11/11)." }
   ]
 }

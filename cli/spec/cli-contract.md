@@ -19,6 +19,10 @@ SpectrumCore.exe [options]
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
 | `--db-ceil <n>` | float | 0.0 | dB ceiling for normalization |
+| `--gain <n>` | float | 1.0 | Linear magnitude gain applied before dB/scale |
+| `--start <hz>` | float | 0.0 | Low frequency bound (0 = DC); crops the emitted bins |
+| `--stop <hz>` | float | 0.0 | High frequency bound (0 = Nyquist); crops the emitted bins |
+| `--saturation <n>` | float | 1.0 | Color saturation for the optional palette stage; no effect on the numeric matrix |
 
 ## Output (jsonl)
 

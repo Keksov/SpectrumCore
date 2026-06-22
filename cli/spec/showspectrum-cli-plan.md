@@ -265,7 +265,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     `showspectrum`; `golden`.
   - DependsOn: S1.3.
 
-- [ ] **S2.3 — `saturation`, `gain`, `drange`, `start`/`stop`, `limit` end-to-end.**
+- [x] **S2.3 — `saturation`, `gain`, `drange`, `start`/`stop`, `limit` end-to-end.**
   - Actions: confirm/complete wiring of all five through worker + one-shot; implement
     `saturation` (new). Verify `start`/`stop` clamp and `drange`/`limit` window match
     ffmpeg behaviour.
