@@ -185,14 +185,19 @@
       "id": "S2.4",
       "phase": 2,
       "title": "data modes magnitude/phase/uphase in one-shot + binary",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S2.1"],
-      "artifacts": ["cli/SpectrumCore.pas"],
+      "artifacts": ["cli/SpectrumCore.pas", "cli/tests/golden/chirp-oneshot-phase-band1000-3000-w256.jsonl", "cli/tests/golden/transient-oneshot-uphase-band1000-3000-w256.jsonl"],
       "verify": "golden (phase/uphase on chirp + transient) + contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T07:20:54Z",
+      "finishedAt": "2026-06-22T07:25:38Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "One-shot --data exposes magnitude/phase/uphase/reassign (worker already supported them). Magnitude-like modes flow through the scale projection; phase/uphase emit raw radians via DataValueAt (scale N/A). cli-contract.md updated (bins carry radians for phase modes).",
+        "golden (phase/uphase on chirp + transient, band-limited [1000,3000] Hz @ window 256 for compactness): chirp-oneshot-phase + transient-oneshot-uphase. Phase spot check: chirp frame 50 band bins within [-pi,pi] (~ -1.58 rad).",
+        "contract suite point-query now asserts phase + unwrappedPhase keys; contract 11/11 green; worker/one-shot cross-check still bit-exact.",
+        "Binary-matrix path is S3.1; the one-shot data modes will feed it there. run-parity-tests.ps1 -Suite all -> exit 0 (unit 61/61, golden 8/8, contract 11/11)."
+      ]
     },
     {
       "id": "S2.5",
@@ -347,6 +352,7 @@
     { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." },
     { "ts": "2026-06-22T07:03:04Z", "step": "S2.1", "event": "done", "note": "Intensity scale family (lin/sqrt/cbrt/log/4thrt/5thrt) ported from ffmpeg get_iscale into MagnitudeToConfiguredScaled (single source); exposed via one-shot --scale + worker scale/scaled (additive). -Suite all exit 0 (unit 34/34 closed-form, golden 4/4, contract 11/11)." },
     { "ts": "2026-06-22T07:14:07Z", "step": "S2.2", "event": "done", "note": "Full window set: 18 new windows ported verbatim from ffmpeg window_func.h (incl. Kaiser via Bessel I0, Dolph-Chebyshev), existing hann/hamming/blackman kept periodic. One-shot --win_func added. -Suite all exit 0 (unit 56/56 CG/ENBW/symmetry, golden 5/5, contract 11/11)." },
-    { "ts": "2026-06-22T07:20:54Z", "step": "S2.3", "event": "done", "note": "saturation/gain/drange/start/stop/limit end-to-end: one-shot gains --gain/--start/--stop/--saturation (start/stop crop bins); worker gains saturation (additive). Saturation is color-only (S3.3). -Suite all exit 0 (unit 61/61 incl. start/stop bin bounds + saturation clamp, golden 6/6, contract 11/11)." }
+    { "ts": "2026-06-22T07:20:54Z", "step": "S2.3", "event": "done", "note": "saturation/gain/drange/start/stop/limit end-to-end: one-shot gains --gain/--start/--stop/--saturation (start/stop crop bins); worker gains saturation (additive). Saturation is color-only (S3.3). -Suite all exit 0 (unit 61/61 incl. start/stop bin bounds + saturation clamp, golden 6/6, contract 11/11)." },
+    { "ts": "2026-06-22T07:25:38Z", "step": "S2.4", "event": "done", "note": "data modes magnitude/phase/uphase exposed via one-shot --data (phase/uphase emit raw radians). golden phase/uphase on chirp+transient (band-limited, compact); contract asserts phase/unwrappedPhase. -Suite all exit 0 (golden 8/8, contract 11/11)." }
   ]
 }

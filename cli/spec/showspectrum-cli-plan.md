@@ -273,7 +273,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     drange compresses background as expected) + `golden`.
   - DependsOn: S2.1.
 
-- [ ] **S2.4 — `data` modes through the one-shot CLI + binary path.**
+- [x] **S2.4 — `data` modes through the one-shot CLI + binary path.**
   - Actions: expose magnitude/phase/uphase in [SpectrumCore.pas](../SpectrumCore.pas)
     (worker already supports them); ensure they flow into the binary matrix (S3.1 consumes).
   - Verification: `golden` (phase/uphase frames on `chirp_20_8000_3s` and

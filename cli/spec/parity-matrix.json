@@ -48,6 +48,24 @@
       "format": "jsonl",
       "golden": "sine440-oneshot-gain2-band300-1000-w512.jsonl",
       "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "chirp-oneshot-phase-band1000-3000-w256",
+      "target": "oneshot",
+      "fixture": "chirp_20_8000_3s.wav",
+      "args": ["--window", "256", "--hop", "256", "--start", "1000", "--stop", "3000", "--data", "phase"],
+      "format": "jsonl",
+      "golden": "chirp-oneshot-phase-band1000-3000-w256.jsonl",
+      "toleranceProfile": "jsonl-linear"
+    },
+    {
+      "id": "transient-oneshot-uphase-band1000-3000-w256",
+      "target": "oneshot",
+      "fixture": "transient_burst_reassignment_2s.wav",
+      "args": ["--window", "256", "--hop", "256", "--start", "1000", "--stop", "3000", "--data", "uphase"],
+      "format": "jsonl",
+      "golden": "transient-oneshot-uphase-band1000-3000-w256.jsonl",
+      "toleranceProfile": "jsonl-linear"
     }
   ]
 }

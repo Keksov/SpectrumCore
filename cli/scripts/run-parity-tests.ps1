@@ -274,7 +274,7 @@ function Invoke-ContractSuite {
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $open) 'open-analysis' @('sampleRate','frameCount','binCount','windowSize','scale','saturation') $fail
 
             $pq = [ordered]@{ cmd = 'point-query'; analysisId = 'c1'; timeSec = 0.5; frequencyHz = 440.0 }
-            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $pq) 'point-query' @('value','magnitude','normalized','scaled','binHz','frameIndex') $fail
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $pq) 'point-query' @('value','magnitude','normalized','scaled','phase','unwrappedPhase','binHz','frameIndex') $fail
 
             $aq = [ordered]@{ cmd = 'area-query'; analysisId = 'c1'; timeStartSec = 0.45; timeEndSec = 0.55; freqStartHz = 400.0; freqEndHz = 500.0 }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $aq) 'area-query' @('peakValue','cellCount','peakFreqHz') $fail

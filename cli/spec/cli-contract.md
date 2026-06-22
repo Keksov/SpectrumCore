@@ -15,6 +15,7 @@ SpectrumCore.exe [options]
 | `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |
 | `--channel <n>` | integer | 0 | Channel index (0 = first) |
 | `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser` |
+| `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign` |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
@@ -43,7 +44,8 @@ One UTF-8 JSON line per time frame, written to stdout.
 `bins` is an array of `binCount` floats.  
 With `--scale db`: values are dB, clipped to `[db-floor, db-ceil]`, then normalized to `[0.0, 1.0]` (identical to `--scale log`).  
 With `--scale linear`: raw magnitude values (not normalized; legacy behaviour).  
-With the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt`: values in `[0.0, 1.0]` per ffmpeg `showspectrum` `get_iscale` (the dynamic-range window is `[db-floor, db-ceil]`; `log` equals `db`).
+With the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt`: values in `[0.0, 1.0]` per ffmpeg `showspectrum` `get_iscale` (the dynamic-range window is `[db-floor, db-ceil]`; `log` equals `db`).  
+With `--data phase` or `--data uphase`: `bins` carry radians (wrapped to `[-pi, pi]` for `phase`, frequency-axis unwrapped for `uphase`); the magnitude scale does not apply.
 
 ### Footer line (last)
 

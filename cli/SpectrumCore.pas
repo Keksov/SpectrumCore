@@ -32,6 +32,7 @@ type
     HopSize:    Integer;
     ChannelIdx: Integer;
     WinFunc:    TAnalysisWindowFunc;
+    DataMode:   TAnalysisDataMode;
     DbFloor:    Single;
     DbCeil:     Single;
     Gain:       Single;
@@ -61,6 +62,7 @@ begin
   WriteLn('                      welch, flattop, bharris, bnuttall, bhann, sine, nuttall,');
   WriteLn('                      lanczos, gauss, tukey, dolph, cauchy, parzen, poisson,');
   WriteLn('                      bohman, kaiser  (default: hann)');
+  WriteLn('  --data    <d>       Data: magnitude | phase | uphase | reassign  (default: magnitude)');
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
@@ -90,6 +92,7 @@ begin
   AArgs.HopSize    := -1;   { -1 = use window/4 }
   AArgs.ChannelIdx := 0;
   AArgs.WinFunc    := awfHann;
+  AArgs.DataMode   := admMagnitude;
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
   AArgs.Gain       := 1.0;
@@ -146,6 +149,16 @@ begin
       if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --win_func requires a value'); Result := 1; Exit; end;
       try
         AArgs.WinFunc := ParseAnalysisWindowFunc(ParamStr(i));
+      except
+        on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
+      end;
+    end
+    else if s = '--data' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --data requires a value'); Result := 1; Exit; end;
+      try
+        AArgs.DataMode := ParseAnalysisDataMode(ParamStr(i));
       except
         on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
       end;
@@ -322,7 +335,7 @@ begin
   Result.HopSize    := AArgs.HopSize;
   Result.ChannelIdx := AArgs.ChannelIdx;
   Result.WindowFunc := AArgs.WinFunc;
-  Result.DataMode   := admMagnitude;
+  Result.DataMode   := AArgs.DataMode;
   if AArgs.ScaleMode = csmScaled then
     Result.IntensityScale := AArgs.Scale
   else
@@ -410,11 +423,17 @@ begin
     begin
       for BinIdx := 0 to BinCount - 1 do
       begin
-        Mag := Analysis.MagnitudeAt(FrameIdx, BinStart + BinIdx);
-        case Args.ScaleMode of
-          csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
-          csmLinear: Bins[BinIdx] := Mag;
-          csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(Cfg, Mag);
+        if Cfg.DataMode in [admPhase, admUnwrappedPhase] then
+          { phase modes carry radians; the magnitude scale does not apply }
+          Bins[BinIdx] := Analysis.DataValueAt(FrameIdx, BinStart + BinIdx)
+        else
+        begin
+          Mag := Analysis.DataValueAt(FrameIdx, BinStart + BinIdx);
+          case Args.ScaleMode of
+            csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
+            csmLinear: Bins[BinIdx] := Mag;
+            csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(Cfg, Mag);
+          end;
         end;
       end;
       WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], BinCount);
