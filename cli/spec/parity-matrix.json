@@ -84,6 +84,22 @@
       "format": "jsonl",
       "golden": "stereo-oneshot-separate-band200-2000-w512.jsonl",
       "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "sine440-binary-band200-2000-w512",
+      "target": "binary",
+      "fixture": "sine440_1s_mono_44k.wav",
+      "args": ["--window", "512", "--hop", "512", "--start", "200", "--stop", "2000", "--scale", "db"],
+      "golden": "sine440-binary-band200-2000-w512.json",
+      "toleranceProfile": "binary-matrix"
+    },
+    {
+      "id": "stereo-binary-separate-band200-2000-w512",
+      "target": "binary",
+      "fixture": "stereo_440_880_1s.wav",
+      "args": ["--window", "512", "--hop", "512", "--mode", "separate", "--start", "200", "--stop", "2000", "--scale", "db"],
+      "golden": "stereo-binary-separate-band200-2000-w512.json",
+      "toleranceProfile": "binary-matrix"
     }
   ]
 }

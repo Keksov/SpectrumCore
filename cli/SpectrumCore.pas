@@ -19,7 +19,8 @@ uses
   SysUtils, Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreWavReader,
-  SpectrumCoreFftwAnalysis;
+  SpectrumCoreFftwAnalysis,
+  SpectrumCoreMatrixWriter;
 
 { ---- Argument parsing ---- }
 
@@ -46,7 +47,8 @@ type
     ScaleMode:  TCliScaleMode;           { db (normalized) | linear (raw) | scaled (family) }
     Scale:      TAnalysisIntensityScale; { used when ScaleMode = csmScaled }
     ScaleName:  string;                  { token echoed in the header }
-    FormatJsonl: Boolean;  { currently only jsonl }
+    FormatBinary: Boolean;               { false = jsonl (stdout); true = binary matrix }
+    OutBase:    string;                  { output base path for --format binary }
   end;
 
 const
@@ -76,7 +78,8 @@ begin
   WriteLn('  --start   <hz>      Low frequency bound in Hz (default: 0 = DC)');
   WriteLn('  --stop    <hz>      High frequency bound in Hz (default: 0 = Nyquist)');
   WriteLn('  --saturation <f>   Color saturation for the optional palette stage (default: 1.0)');
-  WriteLn('  --format  <fmt>     Output format: jsonl  (default: jsonl)');
+  WriteLn('  --format  <fmt>     Output format: jsonl (stdout) | binary  (default: jsonl)');
+  WriteLn('  --out     <base>    Output base path for --format binary (writes <base>.bin + <base>.json)');
   WriteLn('');
   WriteLn('Output (stdout, JSON-lines):');
   WriteLn('  Line 1: {"type":"header",...}');
@@ -112,7 +115,8 @@ begin
   AArgs.ScaleMode  := csmDb;
   AArgs.Scale      := aisLog;
   AArgs.ScaleName  := 'db';
-  AArgs.FormatJsonl:= True;
+  AArgs.FormatBinary := False;
+  AArgs.OutBase    := '';
 
   i := 1;
   while i <= ParamCount do
@@ -271,11 +275,22 @@ begin
     begin
       Inc(i);
       if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --format requires a value'); Result := 1; Exit; end;
-      if LowerCase(ParamStr(i)) <> 'jsonl' then
+      s := LowerCase(ParamStr(i));
+      if s = 'jsonl' then
+        AArgs.FormatBinary := False
+      else if s = 'binary' then
+        AArgs.FormatBinary := True
+      else
       begin
-        WriteLn(StdErr, 'ERROR: only --format jsonl is supported');
+        WriteLn(StdErr, 'ERROR: --format must be jsonl or binary');
         Result := 1; Exit;
       end;
+    end
+    else if s = '--out' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --out requires a value'); Result := 1; Exit; end;
+      AArgs.OutBase := ParamStr(i);
     end
     else
     begin
@@ -415,36 +430,62 @@ begin
   Result.DynamicRangeDb := AArgs.DbCeil - AArgs.DbFloor;
 end;
 
-{ Emit all frames of one analysis onto the resolved frequency map. AChannelTag < 0
-  omits the per-frame "channel" field (combined mode); >= 0 tags it (separate mode). }
+{ Compute one frame's emitted bins onto the resolved frequency map into ADest. }
+procedure ComputeFrameBins(AAnalysis: TFftwAnalysis; AFrameIdx: Integer;
+  const ABinFreqs: array of Double; ABinCount: Integer; const AArgs: TCliArgs;
+  const ACfg: TSpectrumAnalysisConfig; ADest: PSingle);
+var
+  BinIdx: Integer;
+  Mag: Single;
+begin
+  for BinIdx := 0 to ABinCount - 1 do
+  begin
+    if ACfg.DataMode in [admPhase, admUnwrappedPhase] then
+      { phase modes carry radians; the magnitude scale does not apply }
+      ADest[BinIdx] := AAnalysis.InterpolatedDataValueAtFrequency(AFrameIdx, ABinFreqs[BinIdx])
+    else
+    begin
+      Mag := AAnalysis.InterpolatedDataValueAtFrequency(AFrameIdx, ABinFreqs[BinIdx]);
+      case AArgs.ScaleMode of
+        csmDb:     ADest[BinIdx] := MagnitudeToConfiguredNormalized(ACfg, Mag);
+        csmLinear: ADest[BinIdx] := Mag;
+        csmScaled: ADest[BinIdx] := MagnitudeToConfiguredScaled(ACfg, Mag);
+      end;
+    end;
+  end;
+end;
+
+{ Emit all frames of one analysis as JSONL. AChannelTag < 0 omits the per-frame
+  "channel" field (combined mode); >= 0 tags it (separate mode). }
 procedure EmitAnalysisFrames(AAnalysis: TFftwAnalysis; AChannelTag: Integer;
   const ABinFreqs: array of Double; ABinCount: Integer; const AArgs: TCliArgs;
   const ACfg: TSpectrumAnalysisConfig);
 var
-  FrameIdx, BinIdx: Integer;
+  FrameIdx: Integer;
   Bins: array of Single;
-  Mag: Single;
 begin
   SetLength(Bins, ABinCount);
   for FrameIdx := 0 to AAnalysis.FrameCount - 1 do
   begin
-    for BinIdx := 0 to ABinCount - 1 do
-    begin
-      if ACfg.DataMode in [admPhase, admUnwrappedPhase] then
-        { phase modes carry radians; the magnitude scale does not apply }
-        Bins[BinIdx] := AAnalysis.InterpolatedDataValueAtFrequency(FrameIdx, ABinFreqs[BinIdx])
-      else
-      begin
-        Mag := AAnalysis.InterpolatedDataValueAtFrequency(FrameIdx, ABinFreqs[BinIdx]);
-        case AArgs.ScaleMode of
-          csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(ACfg, Mag);
-          csmLinear: Bins[BinIdx] := Mag;
-          csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(ACfg, Mag);
-        end;
-      end;
-    end;
+    ComputeFrameBins(AAnalysis, FrameIdx, ABinFreqs, ABinCount, AArgs, ACfg, @Bins[0]);
     WriteFrame(AChannelTag, FrameIdx, AAnalysis.FrameTime(FrameIdx), @Bins[0], ABinCount);
   end;
+end;
+
+{ Value semantics string for the binary manifest. }
+function ValueSemantics(const AArgs: TCliArgs; const ACfg: TSpectrumAnalysisConfig): string;
+begin
+  if ACfg.DataMode = admPhase then
+    Result := 'phase-radians'
+  else if ACfg.DataMode = admUnwrappedPhase then
+    Result := 'unwrapped-phase-radians'
+  else
+    case AArgs.ScaleMode of
+      csmLinear: Result := 'linear';
+      csmScaled: Result := 'scaled';
+    else
+      Result := 'normalized';
+    end;
 end;
 
 { ---- Main ---- }
@@ -460,7 +501,11 @@ var
   ChIdx:    Integer;
   ChannelCount: Integer;
   FrameCountVal: Integer;
+  FrameIdx: Integer;
+  MatChannels: Integer;
   BinFreqs: array of Double;
+  FrameTimes: array of Double;
+  MatBuf: array of Single;
   RangeStartHz: Double;
   RangeStopHz:  Double;
   DurationVal:  Single;
@@ -489,6 +534,12 @@ begin
   begin
     WriteLn(StdErr, 'ERROR: input file not found: ', Args.InputPath);
     Halt(2);
+  end;
+
+  if Args.FormatBinary and (Args.OutBase = '') then
+  begin
+    WriteLn(StdErr, 'ERROR: --format binary requires --out <base>');
+    Halt(1);
   end;
 
   Cfg := ConfigFromArgs(Args);
@@ -534,27 +585,62 @@ begin
     FrameCountVal := Analysis.FrameCount;
     DurationVal := Analysis.DurationSec;
 
-    WriteHeader(Analysis.SampleRate, ChannelCount, Args, BinCount, BinFreqs);
-
-    if Args.ChannelMode = acmSeparate then
+    if Args.FormatBinary then
     begin
-      { reference analysis is channel 0; emit it tagged, then the remaining channels }
-      EmitAnalysisFrames(Analysis, 0, BinFreqs, BinCount, Args, Cfg);
-      for ChIdx := 1 to ChannelCount - 1 do
-      begin
-        Cfg.ChannelIdx := ChIdx;
-        ChAnalysis := TFftwAnalysis.Create(Cfg);
-        try
-          EmitAnalysisFrames(ChAnalysis, ChIdx, BinFreqs, BinCount, Args, Cfg);
-        finally
-          ChAnalysis.Free;
+      { Binary matrix: channel-major float32 planes + JSON manifest. }
+      if Args.ChannelMode = acmSeparate then MatChannels := ChannelCount else MatChannels := 1;
+      SetLength(FrameTimes, FrameCountVal);
+      for FrameIdx := 0 to FrameCountVal - 1 do
+        FrameTimes[FrameIdx] := Analysis.FrameTime(FrameIdx);
+      SetLength(MatBuf, Int64(MatChannels) * FrameCountVal * BinCount);
+
+      for FrameIdx := 0 to FrameCountVal - 1 do
+        ComputeFrameBins(Analysis, FrameIdx, BinFreqs, BinCount, Args, Cfg,
+          @MatBuf[Int64(FrameIdx) * BinCount]);
+      if Args.ChannelMode = acmSeparate then
+        for ChIdx := 1 to MatChannels - 1 do
+        begin
+          Cfg.ChannelIdx := ChIdx;
+          ChAnalysis := TFftwAnalysis.Create(Cfg);
+          try
+            for FrameIdx := 0 to FrameCountVal - 1 do
+              ComputeFrameBins(ChAnalysis, FrameIdx, BinFreqs, BinCount, Args, Cfg,
+                @MatBuf[(Int64(ChIdx) * FrameCountVal + FrameIdx) * BinCount]);
+          finally
+            ChAnalysis.Free;
+          end;
         end;
-      end;
+
+      WriteSpectrumMatrix(Args.OutBase, MatChannels, FrameCountVal, BinCount, @MatBuf[0],
+        Cfg, Analysis.SampleRate, BinFreqs, FrameTimes, ValueSemantics(Args, Cfg),
+        Args.InputPath);
+      WriteLn(StdErr, Format('wrote %s.bin (%d ch x %d frames x %d bins) + %s.json',
+        [Args.OutBase, MatChannels, FrameCountVal, BinCount, Args.OutBase]));
     end
     else
-      EmitAnalysisFrames(Analysis, -1, BinFreqs, BinCount, Args, Cfg);
+    begin
+      WriteHeader(Analysis.SampleRate, ChannelCount, Args, BinCount, BinFreqs);
 
-    WriteFooter(FrameCountVal, DurationVal);
+      if Args.ChannelMode = acmSeparate then
+      begin
+        { reference analysis is channel 0; emit it tagged, then the remaining channels }
+        EmitAnalysisFrames(Analysis, 0, BinFreqs, BinCount, Args, Cfg);
+        for ChIdx := 1 to ChannelCount - 1 do
+        begin
+          Cfg.ChannelIdx := ChIdx;
+          ChAnalysis := TFftwAnalysis.Create(Cfg);
+          try
+            EmitAnalysisFrames(ChAnalysis, ChIdx, BinFreqs, BinCount, Args, Cfg);
+          finally
+            ChAnalysis.Free;
+          end;
+        end;
+      end
+      else
+        EmitAnalysisFrames(Analysis, -1, BinFreqs, BinCount, Args, Cfg);
+
+      WriteFooter(FrameCountVal, DurationVal);
+    end;
   finally
     Analysis.Free;
   end;

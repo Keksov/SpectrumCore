@@ -18,7 +18,8 @@ SpectrumCore.exe [options]
 | `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign` |
 | `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log` |
 | `--mode <m>` | enum | combined | `combined` = one plane from `--channel`; `separate` = every channel emitted (each frame tagged with `channel`) |
-| `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
+| `--format <fmt>` | enum | jsonl | Output format: `jsonl` (stdout) or `binary` (matrix blob + manifest, requires `--out`) |
+| `--out <base>` | string | — | Output base path for `--format binary`; writes `<base>.bin` + `<base>.json` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
 | `--db-ceil <n>` | float | 0.0 | dB ceiling for normalization |
@@ -62,6 +63,14 @@ With `--data phase` or `--data uphase`: `bins` carry radians (wrapped to `[-pi, 
 ```json
 {"type":"footer","frameCount":1234,"durationS":14.02}
 ```
+
+## Binary output (`--format binary`)
+
+Writes `<base>.bin` (little-endian `float32`, channel-major `[channel][frame][bin]`)
+and `<base>.json` (manifest with dims, all active parameters, `binFrequenciesHz`,
+`frameTimesSec`, `valueSemantics`, and the SHA-256 of the blob). Full byte-level spec:
+[matrix-output-contract.md](matrix-output-contract.md). The blob values equal the
+`--format jsonl` `bins[]` for the same configuration.
 
 ## Exit codes
 

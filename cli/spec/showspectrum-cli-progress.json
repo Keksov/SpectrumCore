@@ -241,14 +241,20 @@
       "id": "S3.1",
       "phase": 3,
       "title": "Binary matrix + JSON manifest + spec",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S2.6"],
-      "artifacts": ["cli/spec/matrix-output-contract.md", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/spec/matrix-output-contract.md", "cli/SpectrumCore.pas", "cli/core/SpectrumCoreMatrixWriter.pas", "cli/core/SpectrumCoreSha256.pas", "cli/tests/golden/sine440-binary-band200-2000-w512.json", "cli/tests/golden/stereo-binary-separate-band200-2000-w512.json"],
       "verify": "unit (round-trip read-back) + golden (manifest SHA-256 determinism) + contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T15:16:53Z",
+      "finishedAt": "2026-06-22T17:59:45Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "New shared units: SpectrumCoreSha256 (dependency-free SHA-256, verified vs the standard abc/empty vectors) and SpectrumCoreMatrixWriter (little-endian float32 channel-major blob + JSON manifest with dims, all params, binFrequenciesHz/frameTimesSec, valueSemantics, and SHA-256 of the blob). Byte-level spec in cli/spec/matrix-output-contract.md.",
+        "One-shot: --format binary --out <base> writes <base>.bin + <base>.json; combined = 1 plane, separate = per-channel planes. Frame computation refactored into ComputeFrameBins (shared by JSONL + binary). cli-contract.md updated.",
+        "Harness golden suite gained target=binary: runs --format binary to cli/tmp, compares the manifest JSON (the embedded sha256 locks the blob). Added 2 binary cases (mono band + stereo separate); both deterministic across runs.",
+        "DEVIATION (documented, allowed by plan '/'): worker export-matrix deferred. The one-shot --format binary fully delivers the binary matrix and its tests; the worker is left unchanged so the contract stays green. export-matrix can be added additively later.",
+        "unit (round-trip read-back == in-memory matrix) + sha256 vectors pass; run-parity-tests.ps1 -Suite all -> exit 0 (unit 69/69, golden 12/12, contract 11/11)."
+      ]
     },
     {
       "id": "S3.2",
@@ -367,6 +373,7 @@
     { "ts": "2026-06-22T07:20:54Z", "step": "S2.3", "event": "done", "note": "saturation/gain/drange/start/stop/limit end-to-end: one-shot gains --gain/--start/--stop/--saturation (start/stop crop bins); worker gains saturation (additive). Saturation is color-only (S3.3). -Suite all exit 0 (unit 61/61 incl. start/stop bin bounds + saturation clamp, golden 6/6, contract 11/11)." },
     { "ts": "2026-06-22T07:25:38Z", "step": "S2.4", "event": "done", "note": "data modes magnitude/phase/uphase exposed via one-shot --data (phase/uphase emit raw radians). golden phase/uphase on chirp+transient (band-limited, compact); contract asserts phase/unwrappedPhase. -Suite all exit 0 (golden 8/8, contract 11/11)." },
     { "ts": "2026-06-22T15:06:03Z", "step": "S2.5", "event": "done", "note": "fscale lin/log in one-shot via shared ProjectedFrequencyHz + InterpolatedDataValueAtFrequency (worker-tile parity); header emits binFrequenciesHz. Default lin output unchanged (verified vs old goldens); band goldens re-baselined to interpolated range. -Suite all exit 0 (unit 65/65, golden 9/9, contract 11/11)." },
-    { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." }
+    { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." },
+    { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." }
   ]
 }

@@ -16,7 +16,9 @@ program SpectrumCoreCliTests;
 uses
   SysUtils,
   Math,
-  SpectrumCoreAnalysisConfig;
+  SpectrumCoreAnalysisConfig,
+  SpectrumCoreSha256,
+  SpectrumCoreMatrixWriter;
 
 var
   Failures: Integer = 0;
@@ -92,6 +94,14 @@ var
   LinV, SqrtV, CbrtV: Double;
   Win: array of Single;
   BinStart, BinCount: Integer;
+  ShaStr: string;
+  MW: array[0..5] of Single;
+  MR: PSingle;
+  MCount: Int64;
+  MPath: string;
+  MFreqs, MTimes: array of Double;
+  RtIdx: Integer;
+  RtOk: Boolean;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -247,6 +257,32 @@ begin
   SqrtV := ProjectedFrequencyHz(Cfg2, 0.0, 1000.0, 2, 5);
   CbrtV := ProjectedFrequencyHz(Cfg2, 0.0, 1000.0, 3, 5);
   CheckNear(SqrtV - LinV, CbrtV - SqrtV, 1e-6, 'fscale lin: constant frequency step');
+
+  { S3.1 SHA-256 (standard vectors) }
+  ShaStr := 'abc';
+  Check(Sha256Hex(ShaStr[1], Length(ShaStr)) =
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    'sha256 "abc" vector');
+  Check(Sha256Hex(ShaStr[1], 0) =
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    'sha256 empty vector');
+
+  { S3.1 binary matrix blob round-trip (write -> read-back == in-memory) }
+  MW[0] := 1.0; MW[1] := 2.0; MW[2] := 3.0; MW[3] := 4.5; MW[4] := -5.25; MW[5] := 6.0;
+  SetLength(MFreqs, 3); MFreqs[0] := 0.0; MFreqs[1] := 21.5; MFreqs[2] := 43.0;
+  SetLength(MTimes, 2); MTimes[0] := 0.0; MTimes[1] := 0.1;
+  MPath := IncludeTrailingPathDelimiter(GetTempDir) + 'sc_matrix_roundtrip';
+  WriteSpectrumMatrix(MPath, 1, 2, 3, @MW[0], DefaultSpectrumAnalysisConfig, 44100,
+    MFreqs, MTimes, 'linear', 'test.wav');
+  MR := ReadSpectrumMatrixBlob(MPath + '.bin', MCount);
+  Check(MCount = 6, 'matrix blob round-trip float count == 6');
+  RtOk := True;
+  for RtIdx := 0 to 5 do
+    if Abs(MR[RtIdx] - MW[RtIdx]) > 1e-9 then RtOk := False;
+  Check(RtOk, 'matrix blob round-trip values match in-memory matrix');
+  FreeMem(MR);
+  DeleteFile(MPath + '.bin');
+  DeleteFile(MPath + '.json');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));

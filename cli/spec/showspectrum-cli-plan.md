@@ -297,7 +297,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 3 — Output formats
 
-- [ ] **S3.1 — Binary matrix + JSON manifest + spec.**
+- [x] **S3.1 — Binary matrix + JSON manifest + spec.**
   - Actions: implement the writer (float32 row-major, per-channel planes when separate) and
     the manifest sidecar; author `cli/spec/matrix-output-contract.md` (byte layout, field
     semantics, SHA-256). Expose `--format binary` / a worker `export-matrix` command (kept

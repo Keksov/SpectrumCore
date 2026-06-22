@@ -418,7 +418,6 @@ function Invoke-GoldenSuite([bool]$Update) {
     }
 
     foreach ($c in $cases) {
-        if ($c.target -ne 'oneshot') { $fail.Add("$($c.id): unsupported target '$($c.target)' (only oneshot in S0.2)"); continue }
         $fixture = Join-Path $RepoRoot (Join-Path $matrix.fixturesDir $c.fixture)
         $goldenPath = Join-Path $RepoRoot (Join-Path $matrix.goldenDir $c.golden)
         if (-not (Test-Path -LiteralPath $fixture)) { $fail.Add("$($c.id): fixture missing $fixture"); continue }
@@ -430,6 +429,42 @@ function Invoke-GoldenSuite([bool]$Update) {
             continue
         }
         if (-not (Test-Path -LiteralPath $oneShot)) { $fail.Add("$($c.id): one-shot exe unavailable"); continue }
+
+        $tolProfile = if ($c.PSObject.Properties.Name -contains 'toleranceProfile') { $c.toleranceProfile } else { '' }
+        $absTol = if ($tol) { $tol.default.abs } else { 1e-6 }
+        $relTol = if ($tol) { $tol.default.rel } else { 1e-4 }
+        if ($tol -and $tolProfile -and ($tol.profiles.PSObject.Properties.Name -contains $tolProfile)) {
+            $absTol = $tol.profiles.$tolProfile.abs
+            $relTol = $tol.profiles.$tolProfile.rel
+        }
+        $target = if ($c.PSObject.Properties.Name -contains 'target') { $c.target } else { 'oneshot' }
+
+        if ($target -eq 'binary') {
+            New-Item -Force -ItemType Directory -Path $ResultsDir | Out-Null
+            $tmpBase = Join-Path $ResultsDir ("mtx_" + $c.id)
+            $cliArgs = @('--input', (Resolve-Path -LiteralPath $fixture).Path) + @($c.args) + @('--format', 'binary', '--out', $tmpBase)
+            & $oneShot @cliArgs 2>$null | Out-Null
+            $manifestPath = "$tmpBase.json"
+            if (-not (Test-Path -LiteralPath $manifestPath)) { $fail.Add("$($c.id): manifest not produced"); continue }
+            if ($Update) {
+                New-Item -Force -ItemType Directory -Path (Split-Path -Parent $goldenPath) | Out-Null
+                Copy-Item -LiteralPath $manifestPath -Destination $goldenPath -Force
+                Write-Info ("  UPDATED {0} -> {1}" -f $c.id, $c.golden); $extra.updated++; continue
+            }
+            $total++
+            $goldObj = Get-Content -Raw -LiteralPath $goldenPath | ConvertFrom-Json
+            $actObj = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+            $diffs = New-Object System.Collections.Generic.List[string]
+            Compare-JsonValue $goldObj $actObj $absTol $relTol 'manifest' $diffs
+            if ($diffs.Count -gt 0) {
+                $fail.Add("$($c.id): $($diffs.Count) manifest diffs (first: $($diffs[0]))")
+            } else {
+                Write-Info ("  PASS {0} (manifest + sha256)" -f $c.id); $extra.compared++
+            }
+            continue
+        }
+
+        if ($target -ne 'oneshot') { $fail.Add("$($c.id): unsupported target '$target'"); continue }
 
         $cliArgs = @('--input', (Resolve-Path -LiteralPath $fixture).Path) + @($c.args)
         $out = & $oneShot @cliArgs 2>$null
@@ -445,13 +480,6 @@ function Invoke-GoldenSuite([bool]$Update) {
 
         $total++
         $expText = Get-Content -Raw -LiteralPath $goldenPath
-        $tolProfile = if ($c.PSObject.Properties.Name -contains 'toleranceProfile') { $c.toleranceProfile } else { '' }
-        $absTol = if ($tol) { $tol.default.abs } else { 1e-6 }
-        $relTol = if ($tol) { $tol.default.rel } else { 1e-4 }
-        if ($tol -and $tolProfile -and ($tol.profiles.PSObject.Properties.Name -contains $tolProfile)) {
-            $absTol = $tol.profiles.$tolProfile.abs
-            $relTol = $tol.profiles.$tolProfile.rel
-        }
         $diffs = New-Object System.Collections.Generic.List[string]
         Compare-Jsonl $expText $outText $absTol $relTol $diffs
         if ($diffs.Count -gt 0) {
