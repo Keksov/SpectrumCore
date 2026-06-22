@@ -245,7 +245,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 2 — showspectrumpic parameter parity (compute)
 
-- [ ] **S2.1 — Intensity `scale` family.**
+- [x] **S2.1 — Intensity `scale` family.**
   - Actions: implement lin/sqrt/cbrt/log/4thrt/5thrt in the projection helpers and expose
     via worker (`scale`) + one-shot (`--scale`). `log` must match the existing dB+drange
     behaviour; the root scales operate on normalized magnitude per ffmpeg semantics.

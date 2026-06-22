@@ -15,7 +15,7 @@ SpectrumCore.exe [options]
 | `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |
 | `--channel <n>` | integer | 0 | Channel index (0 = first) |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
-| `--scale <s>` | enum | db | Magnitude scale: `linear`, `db` |
+| `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
 | `--db-ceil <n>` | float | 0.0 | dB ceiling for normalization |
 
@@ -36,8 +36,9 @@ One UTF-8 JSON line per time frame, written to stdout.
 ```
 
 `bins` is an array of `binCount` floats.  
-With `--scale db`: values are dB, clipped to `[db-floor, db-ceil]`, then normalized to `[0.0, 1.0]`.  
-With `--scale linear`: raw magnitude values (not normalized).
+With `--scale db`: values are dB, clipped to `[db-floor, db-ceil]`, then normalized to `[0.0, 1.0]` (identical to `--scale log`).  
+With `--scale linear`: raw magnitude values (not normalized; legacy behaviour).  
+With the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt`: values in `[0.0, 1.0]` per ffmpeg `showspectrum` `get_iscale` (the dynamic-range window is `[db-floor, db-ceil]`; `log` equals `db`).
 
 ### Footer line (last)
 

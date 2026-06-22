@@ -50,6 +50,7 @@ end;
 var
   Cfg: TSpectrumAnalysisConfig;
   Cfg2: TSpectrumAnalysisConfig;
+  LinV, SqrtV, CbrtV: Double;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -106,6 +107,29 @@ begin
   CheckNear(MagnitudeToConfiguredNormalized(Cfg, 0.01),
     MagnitudeToConfiguredDisplayNormalized(Cfg, 44100, 2048, 1000.0, 0.01),
     1e-6, 'display-normalized == normalized when frequencyGain=0');
+
+  { S2.1 intensity scale family (ffmpeg get_iscale parity); lin is the [0,1] base }
+  Cfg2 := Cfg; Cfg2.IntensityScale := aisLinear;
+  LinV := MagnitudeToConfiguredScaled(Cfg2, 0.25);
+  Cfg2.IntensityScale := aisSqrt;
+  SqrtV := MagnitudeToConfiguredScaled(Cfg2, 0.25);
+  CheckNear(Sqrt(LinV), SqrtV, 1e-6, 'scale sqrt == sqrt(lin)');
+  Cfg2.IntensityScale := aisCbrt;
+  CbrtV := MagnitudeToConfiguredScaled(Cfg2, 0.25);
+  CheckNear(Power(LinV, 1.0 / 3.0), CbrtV, 1e-6, 'scale cbrt == lin^(1/3)');
+  Cfg2.IntensityScale := ais4thRoot;
+  CheckNear(Sqrt(Sqrt(LinV)), MagnitudeToConfiguredScaled(Cfg2, 0.25), 1e-6,
+    'scale 4thrt == lin^(1/4)');
+  Cfg2.IntensityScale := ais5thRoot;
+  CheckNear(Power(LinV, 0.2), MagnitudeToConfiguredScaled(Cfg2, 0.25), 1e-6,
+    'scale 5thrt == lin^(1/5)');
+  Cfg2.IntensityScale := aisLog;
+  CheckNear(MagnitudeToConfiguredNormalized(Cfg, 0.25),
+    MagnitudeToConfiguredScaled(Cfg2, 0.25), 1e-6, 'scale log == normalized dB');
+  Check((LinV < SqrtV) and (SqrtV < CbrtV), 'scale ordering lin < sqrt < cbrt (anorm in (0,1))');
+  Cfg2.IntensityScale := aisLinear;
+  CheckNear(1.0, MagnitudeToConfiguredScaled(Cfg2, 10.0), 1e-6, 'scale lin clamps to 1.0 above ceiling');
+  CheckNear(0.0, MagnitudeToConfiguredScaled(Cfg2, 0.0), 1e-6, 'scale lin -> 0 at/below floor');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));

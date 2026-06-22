@@ -404,6 +404,7 @@ begin
   Write(',"windowFunc":"', AnalysisWindowFuncName(AAnalysis.Config.WindowFunc), '"');
   Write(',"data":"', AnalysisDataModeName(AAnalysis.Config.DataMode), '"');
   Write(',"fscale":"', AnalysisFrequencyScaleName(AAnalysis.Config.FrequencyScale), '"');
+  Write(',"scale":"', AnalysisIntensityScaleName(AAnalysis.Config.IntensityScale), '"');
   Write(',"startHz":', JsonFloat(EffectiveStartFrequencyHz(AAnalysis.Config)));
   Write(',"stopHz":', JsonFloat(EffectiveStopFrequencyHz(AAnalysis.Config, AAnalysis.SampleRate)));
   Write(',"gain":', JsonFloat(AAnalysis.Config.Gain));
@@ -437,6 +438,7 @@ begin
   Write(',"db":', JsonFloat(AResult.Db));
   Write(',"displayDb":', JsonFloat(AResult.DisplayDb));
   Write(',"normalized":', JsonFloat(AResult.Normalized));
+  Write(',"scaled":', JsonFloat(AResult.Scaled));
   Write(',"phase":', JsonFloat(AResult.Phase));
   Write(',"unwrappedPhase":', JsonFloat(AResult.UnwrappedPhase));
   Write('}');
@@ -903,6 +905,8 @@ begin
       Config.DataMode := ParseAnalysisDataMode(JsonString(AObj, 'data', ''));
     if JsonHas(AObj, 'fscale') then
       Config.FrequencyScale := ParseAnalysisFrequencyScale(JsonString(AObj, 'fscale', ''));
+    if JsonHas(AObj, 'scale') then
+      Config.IntensityScale := ParseAnalysisIntensityScale(JsonString(AObj, 'scale', ''));
     if JsonHas(AObj, 'start') then
       Config.StartFrequencyHz := JsonFloatValue(AObj, 'start', Config.StartFrequencyHz)
     else if JsonHas(AObj, 'startHz') then

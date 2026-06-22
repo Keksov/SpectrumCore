@@ -21,6 +21,15 @@
       "format": "jsonl",
       "golden": "multitone-oneshot-db-w2048-h512.jsonl",
       "toleranceProfile": "jsonl-db"
+    },
+    {
+      "id": "sine440-oneshot-sqrt-w512-h512",
+      "target": "oneshot",
+      "fixture": "sine440_1s_mono_44k.wav",
+      "args": ["--window", "512", "--hop", "512", "--scale", "sqrt"],
+      "format": "jsonl",
+      "golden": "sine440-oneshot-sqrt-w512-h512.jsonl",
+      "toleranceProfile": "jsonl-db"
     }
   ]
 }

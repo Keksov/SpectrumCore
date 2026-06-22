@@ -24,6 +24,8 @@ uses
 { ---- Argument parsing ---- }
 
 type
+  TCliScaleMode = (csmDb, csmLinear, csmScaled);
+
   TCliArgs = record
     InputPath: string;
     WindowSize: Integer;
@@ -31,7 +33,9 @@ type
     ChannelIdx: Integer;
     DbFloor:    Single;
     DbCeil:     Single;
-    ScaleDb:    Boolean;   { true = dB+normalize; false = linear }
+    ScaleMode:  TCliScaleMode;           { db (normalized) | linear (raw) | scaled (family) }
+    Scale:      TAnalysisIntensityScale; { used when ScaleMode = csmScaled }
+    ScaleName:  string;                  { token echoed in the header }
     FormatJsonl: Boolean;  { currently only jsonl }
   end;
 
@@ -48,7 +52,7 @@ begin
   WriteLn('  --window  <n>       FFT window size (power of 2; default: 2048)');
   WriteLn('  --hop     <n>       Hop size in samples (default: window/4)');
   WriteLn('  --channel <n>       Channel index, 0-based (default: 0)');
-  WriteLn('  --scale   <s>       Magnitude scale: db | linear  (default: db)');
+  WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
   WriteLn('  --format  <fmt>     Output format: jsonl  (default: jsonl)');
@@ -74,7 +78,9 @@ begin
   AArgs.ChannelIdx := 0;
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
-  AArgs.ScaleDb    := True;
+  AArgs.ScaleMode  := csmDb;
+  AArgs.Scale      := aisLog;
+  AArgs.ScaleName  := 'db';
   AArgs.FormatJsonl:= True;
 
   i := 1;
@@ -122,10 +128,23 @@ begin
       if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --scale requires a value'); Result := 1; Exit; end;
       s := LowerCase(ParamStr(i));
       if s = 'db' then
-        AArgs.ScaleDb := True
+      begin AArgs.ScaleMode := csmDb; AArgs.Scale := aisLog; AArgs.ScaleName := 'db'; end
       else if s = 'linear' then
-        AArgs.ScaleDb := False
-      else begin WriteLn(StdErr, 'ERROR: --scale must be db or linear'); Result := 1; Exit; end;
+      begin AArgs.ScaleMode := csmLinear; AArgs.ScaleName := 'linear'; end
+      else
+      begin
+        try
+          AArgs.Scale := ParseAnalysisIntensityScale(s);
+        except
+          on E: Exception do
+          begin
+            WriteLn(StdErr, 'ERROR: --scale must be one of: db, linear, lin, sqrt, cbrt, log, 4thrt, 5thrt');
+            Result := 1; Exit;
+          end;
+        end;
+        AArgs.ScaleMode := csmScaled;
+        AArgs.ScaleName := AnalysisIntensityScaleName(AArgs.Scale);
+      end;
     end
     else if s = '--db-floor' then
     begin
@@ -211,9 +230,7 @@ begin
   Write(',"channels":',    AChannels);
   Write(',"channelIdx":',  AArgs.ChannelIdx);
   Write(',"inputFile":"',  StringReplace(AArgs.InputPath, '\', '\\', [rfReplaceAll]),  '"');
-  Write(',"scale":"');
-  if AArgs.ScaleDb then Write('db') else Write('linear');
-  Write('"');
+  Write(',"scale":"', AArgs.ScaleName, '"');
   WriteLn('}');
 end;
 
@@ -246,14 +263,15 @@ begin
   Result.ChannelIdx := AArgs.ChannelIdx;
   Result.WindowFunc := awfHann;        { CLI uses a Hann window (unchanged) }
   Result.DataMode   := admMagnitude;
-  { Map the legacy db-floor/db-ceil onto the shared dB projection:
-    limit = ceiling, dynamic range = ceiling - floor, gain = 1.
-    This is algebraically identical to the previous StftNormalizeDb. }
-  if AArgs.ScaleDb then
-  begin
-    Result.LimitDb        := AArgs.DbCeil;
-    Result.DynamicRangeDb := AArgs.DbCeil - AArgs.DbFloor;
-  end;
+  if AArgs.ScaleMode = csmScaled then
+    Result.IntensityScale := AArgs.Scale
+  else
+    Result.IntensityScale := aisLog;
+  { Map db-floor/db-ceil onto the shared projection dynamic range: limit = ceiling,
+    dynamic range = ceiling - floor. Used by both the dB (log) normalization and the
+    scale family's linear [dmin,dmax] window. }
+  Result.LimitDb        := AArgs.DbCeil;
+  Result.DynamicRangeDb := AArgs.DbCeil - AArgs.DbFloor;
 end;
 
 { ---- Main ---- }
@@ -320,10 +338,11 @@ begin
       for BinIdx := 0 to Analysis.SpectrumSize - 1 do
       begin
         Mag := Analysis.MagnitudeAt(FrameIdx, BinIdx);
-        if Args.ScaleDb then
-          Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag)
-        else
-          Bins[BinIdx] := Mag;
+        case Args.ScaleMode of
+          csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
+          csmLinear: Bins[BinIdx] := Mag;
+          csmScaled: Bins[BinIdx] := MagnitudeToConfiguredScaled(Cfg, Mag);
+        end;
       end;
       WriteFrame(FrameIdx, Analysis.FrameTime(FrameIdx), @Bins[0], Analysis.SpectrumSize);
     end;

@@ -118,6 +118,8 @@ function MagnitudeToConfiguredDb(const AConfig: TSpectrumAnalysisConfig;
   AMagnitude: Single): Single;
 function MagnitudeToConfiguredNormalized(const AConfig: TSpectrumAnalysisConfig;
   AMagnitude: Single): Single;
+function MagnitudeToConfiguredScaled(const AConfig: TSpectrumAnalysisConfig;
+  AMagnitude: Single): Single;
 function MagnitudeToConfiguredDisplayDb(const AConfig: TSpectrumAnalysisConfig;
   ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
 function MagnitudeToConfiguredDisplayNormalized(const AConfig: TSpectrumAnalysisConfig;
@@ -512,6 +514,44 @@ begin
     Result := 0.0;
   if Result > 1.0 then
     Result := 1.0;
+end;
+
+function MagnitudeToConfiguredScaled(const AConfig: TSpectrumAnalysisConfig;
+  AMagnitude: Single): Single;
+{ Intensity scale family, ported from ffmpeg avf_showspectrum.c get_iscale():
+    a := mag * gain; dmin/dmax = linear bounds of [limit-drange, limit] dBFS.
+    log  -> (drange - limit + 20*log10(a)) / drange  (identical to MagnitudeToConfiguredNormalized).
+    else -> a := clip(a, dmin, dmax) normalized to [0,1] then the root.
+  Operates on the project's validated linear magnitude convention; absolute non-log
+  values differ from ffmpeg by the window coherent gain, but ordering is preserved
+  and the log/dB path matches the R5A-validated calibration. }
+var
+  DMin, DMax, A, ANorm: Double;
+begin
+  if AConfig.IntensityScale = aisLog then
+    Exit(MagnitudeToConfiguredNormalized(AConfig, AMagnitude));
+
+  DMax := Power(10.0, AConfig.LimitDb / 20.0);
+  DMin := Power(10.0, (AConfig.LimitDb - AConfig.DynamicRangeDb) / 20.0);
+  A := AMagnitude * AConfig.Gain;
+  if A < DMin then A := DMin;
+  if A > DMax then A := DMax;
+  if DMax > DMin then
+    ANorm := (A - DMin) / (DMax - DMin)
+  else
+    ANorm := 0.0;
+
+  case AConfig.IntensityScale of
+    aisSqrt:    ANorm := Sqrt(ANorm);
+    aisCbrt:    ANorm := Power(ANorm, 1.0 / 3.0);
+    ais4thRoot: ANorm := Sqrt(Sqrt(ANorm));
+    ais5thRoot: ANorm := Power(ANorm, 0.2);
+    { aisLinear: ANorm unchanged }
+  end;
+
+  if ANorm < 0.0 then ANorm := 0.0;
+  if ANorm > 1.0 then ANorm := 1.0;
+  Result := ANorm;
 end;
 
 function MagnitudeToConfiguredDisplayNormalized(const AConfig: TSpectrumAnalysisConfig;

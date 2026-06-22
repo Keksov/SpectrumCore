@@ -32,6 +32,7 @@ type
     Db: Single;
     DisplayDb: Single;
     Normalized: Single;
+    Scaled: Single;
     Phase: Single;
     UnwrappedPhase: Single;
   end;
@@ -660,6 +661,7 @@ begin
     FWindowSize, Result.BinHz, Result.Magnitude);
   Result.Normalized := MagnitudeToConfiguredDisplayNormalized(FConfig,
     FSampleRate, FWindowSize, Result.BinHz, Result.Magnitude);
+  Result.Scaled := MagnitudeToConfiguredScaled(FConfig, Result.Magnitude);
   Result.Phase := PhaseAt(Result.FrameIndex, Result.BinIndex);
   Result.UnwrappedPhase := UnwrappedPhaseAt(Result.FrameIndex, Result.BinIndex);
 end;

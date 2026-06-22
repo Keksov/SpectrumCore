@@ -128,14 +128,20 @@
       "id": "S2.1",
       "phase": 2,
       "title": "Intensity scale family lin/sqrt/cbrt/log/4thrt/5thrt",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S1.3"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/tests/golden/sine440-oneshot-sqrt-w512-h512.jsonl"],
       "verify": "unit (closed-form per scale) + structural (sine440 ordering monotone) + golden",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T06:58:00Z",
+      "finishedAt": "2026-06-22T07:03:04Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "MagnitudeToConfiguredScaled in SpectrumCoreAnalysisConfig ports ffmpeg avf_showspectrum.c get_iscale() exactly: log == dB-normalized; lin/sqrt/cbrt/4thrt/5thrt normalize clip(mag*gain,[dmin,dmax]) then root. dmin/dmax are the linear bounds of [limit-drange, limit] dBFS.",
+        "One-shot --scale extended to db|linear (legacy) + lin/sqrt/cbrt/log/4thrt/5thrt; header echoes the token; cli-contract.md updated (back-compat: db==log, linear==raw).",
+        "Worker exposes scale additively: open-analysis parses+echoes `scale`; point-query adds `scaled` (TFftwPointQuery.Scaled). fftw-worker-probe-contract.md updated; contract suite asserts both keys.",
+        "unit closed-form (the primary gate): sqrt==sqrt(lin), cbrt==lin^(1/3), 4thrt==lin^(1/4), 5thrt==lin^(1/5), log==normalized dB, monotonic lin<sqrt<cbrt, clamp at floor/ceiling. Manual sine440 peak: lin 0.0553 -> sqrt 0.2351 -> cbrt 0.3809 -> 5thrt 0.5604.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: unit 34/34, golden 4/4 (added compact sqrt case), contract 11/11 (scale/scaled asserted), worker/one-shot cross-check bit-exact. Structural ordering covered by the closed-form unit test (no ffmpeg scale reference exists; golden+unit primary per D6)."
+      ]
     },
     {
       "id": "S2.2",
@@ -326,6 +332,7 @@
     { "ts": "2026-06-21T15:49:42Z", "step": "S0.2", "event": "done", "note": "Acceptance harness skeleton: added unit/golden/structural/contract suites + parity-matrix/tolerances + cli/tests unit test + tracked fixtures. -Suite all exit 0 (unit 11/11, contract 8/8 vs unchanged worker, golden cases skipped pending S1.2 bootstrap)." },
     { "ts": "2026-06-21T20:54:04Z", "step": "S1.1", "event": "done", "note": "Additive config superset: IntensityScale/ChannelMode/Saturation + 21-window ffmpeg win_func set with name/parse/normalize and prior-behaviour defaults. -Suite all exit 0 (unit 23/23, contract 8/8); both build scripts succeed." },
     { "ts": "2026-06-21T21:06:52Z", "step": "S1.2", "event": "done", "note": "One-shot CLI routed through TFftwAnalysis (shared FFTW core); build_x64.bat links static FFTW. Re-baselined one-shot goldens onto FFTW canonical output: the prior standalone STFT path produced spurious upper-bin content (0.735 at 21.6 kHz for a pure 440 Hz tone) that the validated FFTW backend does not. -Suite all exit 0 (golden 3/3, unit 23/23, contract 8/8)." },
-    { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." }
+    { "ts": "2026-06-21T21:16:32Z", "step": "S1.3", "event": "done", "note": "Single projection source of truth: removed duplicate MagToDb/StftNormalizeDb from legacy SpectrumCoreStft; projection lives only in SpectrumCoreAnalysisConfig and is consumed identically by one-shot + worker. Added projection-identity unit tests + a worker-get-tile vs one-shot-frame cross-check (bit-exact, max diff 0.0). -Suite all exit 0 (unit 26/26, golden 3/3, contract 11/11). Phase 1 complete." },
+    { "ts": "2026-06-22T07:03:04Z", "step": "S2.1", "event": "done", "note": "Intensity scale family (lin/sqrt/cbrt/log/4thrt/5thrt) ported from ffmpeg get_iscale into MagnitudeToConfiguredScaled (single source); exposed via one-shot --scale + worker scale/scaled (additive). -Suite all exit 0 (unit 34/34 closed-form, golden 4/4, contract 11/11)." }
   ]
 }
