@@ -260,14 +260,18 @@
       "id": "S3.2",
       "phase": 3,
       "title": "JSONL <-> binary equivalence",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S3.1"],
-      "artifacts": ["cli/SpectrumCore.pas"],
+      "artifacts": ["cli/spec/parity-matrix.json", "cli/scripts/run-parity-tests.ps1"],
       "verify": "golden (decode both, equal within tol across 7 fixtures sampled params)",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T17:59:45Z",
+      "finishedAt": "2026-06-22T18:03:47Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Equivalence holds by construction: JSONL and binary share one projection path (ComputeFrameBins). Added an `equivalence` block to parity-matrix.json (7 fixtures, --window 512 --start 200 --stop 6000 --scale db) and an equivalence check to the golden suite: for each fixture it runs --format jsonl and --format binary, decodes both (BitConverter float32) and compares every cell.",
+        "Result across all 7 fixtures: max jsonl-vs-binary diff ~5e-7 (the 6-decimal JSONL rounding bound; silence exact 0.0) -> within 1e-5 tolerance.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (unit 69/69, golden 19/19 incl. 7 equivalence checks, contract 11/11)."
+      ]
     },
     {
       "id": "S3.3",
@@ -374,6 +378,7 @@
     { "ts": "2026-06-22T07:25:38Z", "step": "S2.4", "event": "done", "note": "data modes magnitude/phase/uphase exposed via one-shot --data (phase/uphase emit raw radians). golden phase/uphase on chirp+transient (band-limited, compact); contract asserts phase/unwrappedPhase. -Suite all exit 0 (golden 8/8, contract 11/11)." },
     { "ts": "2026-06-22T15:06:03Z", "step": "S2.5", "event": "done", "note": "fscale lin/log in one-shot via shared ProjectedFrequencyHz + InterpolatedDataValueAtFrequency (worker-tile parity); header emits binFrequenciesHz. Default lin output unchanged (verified vs old goldens); band goldens re-baselined to interpolated range. -Suite all exit 0 (unit 65/65, golden 9/9, contract 11/11)." },
     { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." },
-    { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." }
+    { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." },
+    { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." }
   ]
 }

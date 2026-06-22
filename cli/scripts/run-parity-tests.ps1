@@ -490,6 +490,49 @@ function Invoke-GoldenSuite([bool]$Update) {
         }
     }
 
+    # --- S3.2: JSONL <-> binary equivalence (same config, one projection path) ---
+    if (($matrix.PSObject.Properties.Name -contains 'equivalence') -and (Test-Path -LiteralPath $oneShot)) {
+        $eq = $matrix.equivalence
+        $eqArgs = @($eq.args)
+        foreach ($fx in @($eq.fixtures)) {
+            $total++
+            $fpath = Join-Path $RepoRoot (Join-Path $matrix.fixturesDir $fx)
+            if (-not (Test-Path -LiteralPath $fpath)) { $fail.Add("equiv ${fx}: fixture missing"); continue }
+            $abs = (Resolve-Path -LiteralPath $fpath).Path
+
+            $jl = & $oneShot @(@('--input', $abs) + $eqArgs) 2>$null
+            $jframes = New-Object System.Collections.Generic.List[object]
+            foreach ($ln in $jl) {
+                if ($ln -match '"type":"frame"') { $jframes.Add(($ln | ConvertFrom-Json).bins) }
+            }
+
+            New-Item -Force -ItemType Directory -Path $ResultsDir | Out-Null
+            $tb = Join-Path $ResultsDir ('equiv_' + [System.IO.Path]::GetFileNameWithoutExtension($fx))
+            & $oneShot @(@('--input', $abs) + $eqArgs + @('--format', 'binary', '--out', $tb)) 2>$null | Out-Null
+            if (-not (Test-Path -LiteralPath "$tb.json")) { $fail.Add("equiv ${fx}: binary manifest not produced"); continue }
+            $man = Get-Content -Raw -LiteralPath "$tb.json" | ConvertFrom-Json
+            $bytes = [System.IO.File]::ReadAllBytes("$tb.bin")
+            $bins = [int]$man.bins; $frames = [int]$man.frames
+
+            if ($jframes.Count -ne $frames) { $fail.Add("equiv ${fx}: frame count jsonl $($jframes.Count) vs binary $frames"); continue }
+            $maxd = 0.0
+            for ($f = 0; $f -lt $frames; $f++) {
+                $jb = $jframes[$f]
+                for ($b = 0; $b -lt $bins; $b++) {
+                    $bv = [System.BitConverter]::ToSingle($bytes, (($f * $bins) + $b) * 4)
+                    $d = [math]::Abs([double]$jb[$b] - [double]$bv)
+                    if ($d -gt $maxd) { $maxd = $d }
+                }
+            }
+            if ($maxd -gt 1e-5) {
+                $fail.Add("equiv ${fx}: max jsonl/binary diff $maxd > 1e-5")
+            } else {
+                Write-Info ("  EQUIV {0}: jsonl == binary (max diff {1:e2})" -f $fx, $maxd)
+                $extra.compared++
+            }
+        }
+    }
+
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'golden' $status ($total - $fail.Count) $total $fail $extra)
 }

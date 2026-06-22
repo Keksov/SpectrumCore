@@ -306,7 +306,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     determinism: identical inputs → identical SHA-256) + `contract` green.
   - DependsOn: S2.6.
 
-- [ ] **S3.2 — JSONL ↔ binary equivalence.**
+- [x] **S3.2 — JSONL ↔ binary equivalence.**
   - Actions: guarantee JSONL frames and the binary matrix encode the same values under the
     same config (one projection path from S1.3).
   - Verification: `golden` (decode both, assert equal within tolerance across all 7
