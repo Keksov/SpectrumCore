@@ -231,6 +231,23 @@ begin
   NormalizeSpectrumAnalysisConfig(Cfg2);
   CheckNear(-10.0, Cfg2.Saturation, 1e-6, 'saturation clamps to -10');
 
+  { S2.5 fscale projection (shared ProjectedFrequencyHz): log = constant ratio,
+    lin = constant step; endpoints map to [start, stop]. }
+  Cfg2 := DefaultSpectrumAnalysisConfig;
+  Cfg2.FrequencyScale := afsLog;
+  LinV := ProjectedFrequencyHz(Cfg2, 100.0, 10000.0, 0, 5);
+  SqrtV := ProjectedFrequencyHz(Cfg2, 100.0, 10000.0, 1, 5);
+  CbrtV := ProjectedFrequencyHz(Cfg2, 100.0, 10000.0, 2, 5);
+  CheckNear(SqrtV / LinV, CbrtV / SqrtV, 1e-4, 'fscale log: constant frequency ratio');
+  CheckNear(100.0, LinV, 1e-3, 'fscale log: start endpoint 100 Hz');
+  CheckNear(10000.0, ProjectedFrequencyHz(Cfg2, 100.0, 10000.0, 4, 5), 1e-2,
+    'fscale log: stop endpoint 10000 Hz');
+  Cfg2.FrequencyScale := afsLinear;
+  LinV := ProjectedFrequencyHz(Cfg2, 0.0, 1000.0, 1, 5);
+  SqrtV := ProjectedFrequencyHz(Cfg2, 0.0, 1000.0, 2, 5);
+  CbrtV := ProjectedFrequencyHz(Cfg2, 0.0, 1000.0, 3, 5);
+  CheckNear(SqrtV - LinV, CbrtV - SqrtV, 1e-6, 'fscale lin: constant frequency step');
+
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));
   if Failures = 0 then

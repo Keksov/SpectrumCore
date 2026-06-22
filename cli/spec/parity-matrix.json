@@ -66,6 +66,15 @@
       "format": "jsonl",
       "golden": "transient-oneshot-uphase-band1000-3000-w256.jsonl",
       "toleranceProfile": "jsonl-linear"
+    },
+    {
+      "id": "sine440-oneshot-flog-band200-4000-w512",
+      "target": "oneshot",
+      "fixture": "sine440_1s_mono_44k.wav",
+      "args": ["--window", "512", "--hop", "512", "--fscale", "log", "--start", "200", "--stop", "4000", "--scale", "db"],
+      "format": "jsonl",
+      "golden": "sine440-oneshot-flog-band200-4000-w512.jsonl",
+      "toleranceProfile": "jsonl-db"
     }
   ]
 }

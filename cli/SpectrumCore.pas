@@ -33,6 +33,8 @@ type
     ChannelIdx: Integer;
     WinFunc:    TAnalysisWindowFunc;
     DataMode:   TAnalysisDataMode;
+    FreqScale:  TAnalysisFrequencyScale;
+    FScaleName: string;
     DbFloor:    Single;
     DbCeil:     Single;
     Gain:       Single;
@@ -63,6 +65,7 @@ begin
   WriteLn('                      lanczos, gauss, tukey, dolph, cauchy, parzen, poisson,');
   WriteLn('                      bohman, kaiser  (default: hann)');
   WriteLn('  --data    <d>       Data: magnitude | phase | uphase | reassign  (default: magnitude)');
+  WriteLn('  --fscale  <f>       Frequency axis: lin | log  (default: lin)');
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');
   WriteLn('  --db-ceil  <f>      dB ceiling for normalization (default: 0)');
@@ -93,6 +96,8 @@ begin
   AArgs.ChannelIdx := 0;
   AArgs.WinFunc    := awfHann;
   AArgs.DataMode   := admMagnitude;
+  AArgs.FreqScale  := afsLinear;
+  AArgs.FScaleName := 'lin';
   AArgs.DbFloor    := DEFAULT_DB_FLOOR;
   AArgs.DbCeil     := DEFAULT_DB_CEIL;
   AArgs.Gain       := 1.0;
@@ -159,6 +164,17 @@ begin
       if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --data requires a value'); Result := 1; Exit; end;
       try
         AArgs.DataMode := ParseAnalysisDataMode(ParamStr(i));
+      except
+        on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
+      end;
+    end
+    else if s = '--fscale' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --fscale requires a value'); Result := 1; Exit; end;
+      try
+        AArgs.FreqScale := ParseAnalysisFrequencyScale(ParamStr(i));
+        AArgs.FScaleName := AnalysisFrequencyScaleName(AArgs.FreqScale);
       except
         on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
       end;
@@ -292,8 +308,34 @@ begin
   end;
 end;
 
+procedure WriteJsonDouble(const V: Double);
+var
+  S: string;
+begin
+  if IsNan(V) or IsInfinite(V) then
+    Write('0')
+  else
+  begin
+    Str(V:0:6, S);
+    Write(S);
+  end;
+end;
+
+procedure WriteJsonDoubleArray(const AData: array of Double; ACount: Integer);
+var
+  i: Integer;
+begin
+  Write('[');
+  for i := 0 to ACount - 1 do
+  begin
+    if i > 0 then Write(',');
+    WriteJsonDouble(AData[i]);
+  end;
+  Write(']');
+end;
+
 procedure WriteHeader(ASampleRate: LongWord; AChannels: Integer;
-  const AArgs: TCliArgs; ABinCount: Integer);
+  const AArgs: TCliArgs; ABinCount: Integer; const ABinFreqs: array of Double);
 begin
   Write('{"type":"header"');
   Write(',"sampleRate":',  ASampleRate);
@@ -304,6 +346,8 @@ begin
   Write(',"channelIdx":',  AArgs.ChannelIdx);
   Write(',"inputFile":"',  StringReplace(AArgs.InputPath, '\', '\\', [rfReplaceAll]),  '"');
   Write(',"scale":"', AArgs.ScaleName, '"');
+  Write(',"fscale":"', AArgs.FScaleName, '"');
+  Write(',"binFrequenciesHz":'); WriteJsonDoubleArray(ABinFreqs, ABinCount);
   WriteLn('}');
 end;
 
@@ -334,8 +378,9 @@ begin
   Result.WindowSize := AArgs.WindowSize;
   Result.HopSize    := AArgs.HopSize;
   Result.ChannelIdx := AArgs.ChannelIdx;
-  Result.WindowFunc := AArgs.WinFunc;
-  Result.DataMode   := AArgs.DataMode;
+  Result.WindowFunc     := AArgs.WinFunc;
+  Result.DataMode       := AArgs.DataMode;
+  Result.FrequencyScale := AArgs.FreqScale;
   if AArgs.ScaleMode = csmScaled then
     Result.IntensityScale := AArgs.Scale
   else
@@ -362,6 +407,9 @@ var
   BinStart: Integer;
   BinCount: Integer;
   Bins:     array of Single;
+  BinFreqs: array of Double;
+  RangeStartHz: Double;
+  RangeStopHz:  Double;
   Mag:      Single;
 begin
   ExitCode := 0;
@@ -409,14 +457,24 @@ begin
   end;
 
   try
-    { Crop the emitted bins to the configured [start,stop] frequency window.
-      Defaults (start=0, stop=0) resolve to the full [0, Nyquist] range. }
+    { Resolve the display frequency map (lin or log) over the configured
+      [start,stop] window using the shared ProjectedFrequencyHz helper, exactly
+      like the worker get-tile. The display bin count is the natural FFT
+      resolution within the range (defaults to the full [0, Nyquist] range).
+      Values are interpolated onto the map via InterpolatedDataValueAtFrequency,
+      so for lin/full-range they coincide with the raw FFT bins. }
     BinStart := 0;
     BinCount := Analysis.SpectrumSize;
     ApplyConfiguredFrequencyBounds(Cfg, Analysis.SampleRate, Analysis.SpectrumSize,
       Args.WindowSize, BinStart, BinCount);
+    RangeStartHz := EffectiveStartFrequencyHz(Cfg);
+    RangeStopHz := EffectiveStopFrequencyHz(Cfg, Analysis.SampleRate);
+    SetLength(BinFreqs, BinCount);
+    for BinIdx := 0 to BinCount - 1 do
+      BinFreqs[BinIdx] := ProjectedFrequencyHz(Cfg, RangeStartHz, RangeStopHz,
+        BinIdx, BinCount);
 
-    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, BinCount);
+    WriteHeader(Analysis.SampleRate, Analysis.Channels, Args, BinCount, BinFreqs);
 
     SetLength(Bins, BinCount);
     for FrameIdx := 0 to Analysis.FrameCount - 1 do
@@ -425,10 +483,10 @@ begin
       begin
         if Cfg.DataMode in [admPhase, admUnwrappedPhase] then
           { phase modes carry radians; the magnitude scale does not apply }
-          Bins[BinIdx] := Analysis.DataValueAt(FrameIdx, BinStart + BinIdx)
+          Bins[BinIdx] := Analysis.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx])
         else
         begin
-          Mag := Analysis.DataValueAt(FrameIdx, BinStart + BinIdx);
+          Mag := Analysis.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx]);
           case Args.ScaleMode of
             csmDb:     Bins[BinIdx] := MagnitudeToConfiguredNormalized(Cfg, Mag);
             csmLinear: Bins[BinIdx] := Mag;

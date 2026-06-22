@@ -16,6 +16,7 @@ SpectrumCore.exe [options]
 | `--channel <n>` | integer | 0 | Channel index (0 = first) |
 | `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser` |
 | `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign` |
+| `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log` |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
@@ -32,8 +33,12 @@ One UTF-8 JSON line per time frame, written to stdout.
 ### Header line (first)
 
 ```json
-{"type":"header","sampleRate":44100,"windowSize":2048,"hopSize":512,"binCount":1025,"channels":1,"inputFile":"audio.wav"}
+{"type":"header","sampleRate":44100,"windowSize":2048,"hopSize":512,"binCount":1025,"channels":1,"channelIdx":0,"inputFile":"audio.wav","scale":"db","fscale":"lin","binFrequenciesHz":[0.0,21.533203,43.066406,"..."]}
 ```
+
+`binFrequenciesHz` lists the resolved display frequency of each emitted bin (linear
+or log per `--fscale`, over `[--start, --stop]`). `binCount` matches its length and
+the per-frame `bins` length.
 
 ### Frame lines
 

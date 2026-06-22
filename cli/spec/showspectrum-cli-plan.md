@@ -280,7 +280,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     `transient_burst_reassignment_2s`) + `contract` green.
   - DependsOn: S2.1.
 
-- [ ] **S2.5 — `fscale` lin/log projection in one-shot + tile output.**
+- [x] **S2.5 — `fscale` lin/log projection in one-shot + tile output.**
   - Actions: ensure the one-shot CLI and `get-tile` both project bins onto lin/log
     frequency axes consistently using the shared `ProjectedFrequencyHz` helper; emit the
     resolved `binFrequenciesHz` in outputs.
