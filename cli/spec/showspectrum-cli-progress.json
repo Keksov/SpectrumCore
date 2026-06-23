@@ -5,7 +5,7 @@
   "title": "SpectrumCore CLI Compute Core — showspectrumpic Parity",
   "status": "active",
   "createdAt": "2026-06-09",
-  "updatedAt": "2026-06-21",
+  "updatedAt": "2026-06-23",
   "decisions": {
     "D1_computeRenderBoundary": "matrix-canonical+optional-palette-rgb",
     "D2_parityPrecedence": "both-ffmpeg-and-audacity-per-mode-tolerances",
