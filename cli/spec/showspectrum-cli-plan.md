@@ -379,6 +379,10 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 - **Scope creep guard.** Audacity-only scales (mel/bark/erb/period) are **not** in D5; if
   needed for the eventual UI they get a separate follow-on plan. Chrome (legend/
   orientation/rotation/axes) stays in the UI.
+- **Deferred worker integration (follow-on).** The Phase 2–4 capabilities ship through
+  the core units + one-shot CLI; wiring them into the long-lived worker (`export-matrix`,
+  `get-tile` by `(timeStart,timeEnd,zoom)` + overview pyramid, budgeted tile cache) is
+  captured as an additive follow-on plan: [worker-integration-plan.md](worker-integration-plan.md).
 - **Determinism.** Goldens must be reproducible bit-for-bit given pinned FFTW/AVTX and the
   same fixtures; record SHA-256 in manifests.
 

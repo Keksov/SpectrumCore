@@ -1,0 +1,86 @@
+# Worker Integration Plan (follow-on to showspectrum-cli)
+
+Status: **planned (not started)**
+Created: 2026-06-23
+Parent plan: [showspectrum-cli-plan.md](showspectrum-cli-plan.md)
+Authoritative parent ledger: [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
+
+## Purpose
+
+Expose the Phase 2–4 capabilities through the **long-lived JSON worker**
+([SpectrumCoreFftwWorkerProbe.pas](../SpectrumCoreFftwWorkerProbe.pas)) — the process
+the eventual Audacity-style UI drives over stdin/stdout. The compute kernel is
+already unified (both the one-shot CLI and the worker compute via `TFftwAnalysis` +
+the single config projection), and these capabilities exist and are unit/golden-tested
+in the **core units** and the **one-shot CLI**. The items below are the *additive,
+higher-level* worker features that were deliberately deferred during Phases 3–4 to
+keep the worker contract maximally stable while the core matured.
+
+All work here is **additive** to the worker contract
+([fftw-worker-probe-contract.md](fftw-worker-probe-contract.md)) — existing commands
+and response keys stay unchanged, so the scoped-closure gate
+([gate-consolidation-status-2026-06-08.md](../../lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md))
+remains green. No change to canonical numeric values.
+
+## Why deferred (provenance)
+
+Recorded in the parent ledger `log[]`:
+- S3.1 — worker `export-matrix` deferred (one-shot `--format binary` delivered the
+  binary matrix; the plan allowed the `/` alternative).
+- S4.2 — worker `get-tile` by `(timeStart,timeEnd,zoom)` + pyramid deferred.
+- S4.3 — wiring the budgeted cache into the worker deferred.
+
+## Reusable pieces (already built + tested)
+
+- [SpectrumCoreMatrixWriter.pas](../core/SpectrumCoreMatrixWriter.pas) — binary blob +
+  JSON manifest + SHA-256 (spec: [matrix-output-contract.md](matrix-output-contract.md)).
+- [SpectrumCoreOverview.pas](../core/SpectrumCoreOverview.pas) — `TOverviewPyramid`
+  (max-pool time tiers + `TileForTimeRange(fullRange, zoom)`).
+- [SpectrumCoreTileCache.pas](../core/SpectrumCoreTileCache.pas) — budgeted LRU cache.
+- One-shot `--format binary` / `--emit-raster` and `EmitAnalysisFrames` in
+  [SpectrumCore.pas](../SpectrumCore.pas) as reference implementations.
+
+## Work items
+
+### W2 — worker `get-tile` by `(timeStart, timeEnd, zoom)` + overview pyramid  (UI-critical: time slider)
+- Actions: extend `HandleGetTile` to *also* accept `timeStartSec`/`timeEndSec`/`zoom`
+  (keep the existing `frameStart`/`frameCount` form — additive). Map time→full frames
+  via the analysis frame times, select tier = `zoom`, return the covering tier slice
+  with `binFrequenciesHz` and an echoed `zoom`/`tier`. Build a `TOverviewPyramid`
+  alongside the active analysis (cost ≈ 2× the magnitude store; or build lazily/by
+  budget).
+- Verify: a zoom-0 time-range tile equals the existing frame-range tile over the same
+  range; coarser tiers are monotone reductions; `contract` suite green; add a harness
+  check driving the worker.
+
+### W3 — budgeted tile cache in the worker
+- Actions: route `get-tile` results through `TTileCache`, keyed by
+  `(tier, frameStart, frameCount, binCount, viewport signature)`. Expose a budget
+  (open-analysis param and/or env var). Decide whether to retire or keep the
+  Audacity-derived `SpectrumCoreViewportCache` (the new cache adds a hard byte budget;
+  the old one is a reuse/correction cache — they can coexist).
+- Verify: stress a long fixture with a small budget → bounded worker memory, correct
+  tiles after eviction/refetch; `contract` suite green.
+
+### W1 — worker `export-matrix` command
+- Actions: add an `export-matrix` command that writes `<base>.bin` + `<base>.json`
+  for the current analysis via `SpectrumCoreMatrixWriter`, returning
+  `{ok, blob, manifest, sha256, channels, frames, bins}`. (The probe is single-channel
+  today → `channels:1`; per-channel `separate` planes need per-channel analyses, or
+  keep multi-channel export to the one-shot.)
+- Verify: the worker blob equals the one-shot `--format binary` blob for the same
+  config (sha256 match); `contract` suite green.
+
+## Acceptance
+
+`contract` suite green against the extended worker (existing keys/commands unchanged)
++ a new harness check per item + the worker-tile-vs-one-shot cross-check still
+bit-exact. Update [fftw-worker-probe-contract.md](fftw-worker-probe-contract.md)
+additively for each new command/field.
+
+## Suggested order & resume
+
+W2 (UI-critical) → W3 (rides on W2) → W1. Each item: implement, update the worker
+contract doc, add a harness check, run `run-parity-tests.ps1 -Suite contract` (+ the
+new check), commit with a `W#` id. When all three are done, note completion in the
+parent ledger `log[]`.
