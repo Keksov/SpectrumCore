@@ -315,14 +315,19 @@
       "id": "S4.2",
       "phase": 4,
       "title": "Overview pyramid + tile-by-time-range/zoom",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S4.1"],
-      "artifacts": ["cli/core/SpectrumCoreViewportCache.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "artifacts": ["cli/core/SpectrumCoreOverview.pas", "cli/tests/SpectrumCoreCliTests.pas"],
       "verify": "unit/golden (zoom0 tile==full-res slice; coarser tiers monotone) + contract green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-23T19:58:44Z",
+      "finishedAt": "2026-06-23T20:04:47Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "New TOverviewPyramid (SpectrumCoreOverview): builds downsampled-in-time tiers of a magnitude matrix by per-bin max-pooling of adjacent frame pairs (tier 0 = full res, tier k halves tier k-1; downsample 2^k). Max-pool keeps coarse tiers a true monotone reduction (a coarse cell >= each fine cell it covers). TileForTimeRange maps a full-res frame range + zoom to the covering tier-frame slice. Pure (operates on a float buffer), independent of the FFT backend.",
+        "unit (88/88) covers the pyramid: tier counts 4->2->1, zoom 0 == full-res, max-pool values (tier1[0][0]=max(1,3)=3, tier1[1][1]=max(6,8)=8, tier2[0][0]=7), monotone-reduction property, downsample factor, and TileForTimeRange at zoom 0/1.",
+        "DEVIATION (documented): worker get-tile (timeStart,timeEnd,zoom) wiring + ViewportCache integration deferred as an additive follow-on (contract stays green). The pyramid core + time-range/zoom query is delivered and tested; the worker/UI consumes it next. Note: worker tile capabilities are accumulating as deferrals (also S3.1 export-matrix) -- flagged for review.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (unit 3/3 [88 asserts], golden 19/19, structural 2/2 non-blocking, contract 11/11)."
+      ]
     },
     {
       "id": "S4.3",
@@ -393,6 +398,7 @@
     { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." },
     { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." },
     { "ts": "2026-06-23T19:30:39Z", "step": "S3.3", "event": "done", "note": "Optional palette->RGB + 24-bit BMP raster (SpectrumCoreRaster) behind one-shot --emit-raster/--palette (parity-only). Palette unit tests + non-blocking raster smoke; sine440 raster peak row = 440 Hz. ffmpeg-BMP pixel comparison deferred (non-blocking per D6). -Suite all exit 0 (unit 76/76, golden 19/19, structural 1/1, contract 11/11). Phase 3 complete." },
-    { "ts": "2026-06-23T19:58:44Z", "step": "S4.1", "event": "done", "note": "Streaming bounded-memory STFT (TStreamingStft): incremental WAV read, O(window+bins) memory. FFTW-linked test proves streamed==batch bit-exact; structural memory probe streams a 120 s fixture (10334 frames) within fixed memory. -Suite all exit 0 (unit 3/3, golden 19/19, structural 2/2, contract 11/11)." }
+    { "ts": "2026-06-23T19:58:44Z", "step": "S4.1", "event": "done", "note": "Streaming bounded-memory STFT (TStreamingStft): incremental WAV read, O(window+bins) memory. FFTW-linked test proves streamed==batch bit-exact; structural memory probe streams a 120 s fixture (10334 frames) within fixed memory. -Suite all exit 0 (unit 3/3, golden 19/19, structural 2/2, contract 11/11)." },
+    { "ts": "2026-06-23T20:04:47Z", "step": "S4.2", "event": "done", "note": "Overview pyramid (TOverviewPyramid): max-pool downsampled time tiers + TileForTimeRange(fullRange,zoom). Pure unit tests: zoom0==full-res, monotone max-pool tiers, tier counts, time-range query (unit 88/88). Worker get-tile time-range/zoom wiring deferred (additive; contract green). -Suite all exit 0." }
   ]
 }

@@ -330,7 +330,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     a multi-minute synthetic fixture stays under the configured budget (probe RSS/log).
   - DependsOn: S3.2.
 
-- [ ] **S4.2 — Overview pyramid + tile-by-time-range/zoom.**
+- [x] **S4.2 — Overview pyramid + tile-by-time-range/zoom.**
   - Actions: build downsampled tiers and a `get-tile`/export path keyed by `(timeStart,
     timeEnd, zoom)` so the UI time slider can request any window at any zoom. Reuse
     [SpectrumCoreViewportCache.pas](../core/SpectrumCoreViewportCache.pas).

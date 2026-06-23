@@ -19,7 +19,8 @@ uses
   SpectrumCoreAnalysisConfig,
   SpectrumCoreSha256,
   SpectrumCoreMatrixWriter,
-  SpectrumCoreRaster;
+  SpectrumCoreRaster,
+  SpectrumCoreOverview;
 
 var
   Failures: Integer = 0;
@@ -104,6 +105,9 @@ var
   RtIdx: Integer;
   RtOk: Boolean;
   PR, PG, PB: Byte;
+  Ov: TOverviewPyramid;
+  OvData: array of Single;
+  OvTs, OvTc: Integer;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -299,6 +303,35 @@ begin
   Check(PR > PB, 'palette rainbow high -> red-ish (R>B)');
   Check(ParsePaletteKind('rainbow') = palRainbow, 'parse palette rainbow');
   Check(PaletteKindName(palIntensity) = 'intensity', 'palette name intensity');
+
+  { S4.2 overview pyramid: 4 frames x 2 bins -> tiers 4,2,1 by max-pool }
+  SetLength(OvData, 8);
+  OvData[0] := 1; OvData[1] := 2;   { frame 0 }
+  OvData[2] := 3; OvData[3] := 4;   { frame 1 }
+  OvData[4] := 5; OvData[5] := 6;   { frame 2 }
+  OvData[6] := 7; OvData[7] := 8;   { frame 3 }
+  Ov := TOverviewPyramid.Create(@OvData[0], 4, 2);
+  try
+    Check(Ov.TierCount = 3, 'pyramid tier count 4->2->1');
+    Check((Ov.TierFrameCount(0) = 4) and (Ov.TierFrameCount(1) = 2) and (Ov.TierFrameCount(2) = 1),
+      'pyramid tier frame counts 4/2/1');
+    Check(Ov.BinCount = 2, 'pyramid bin count 2');
+    Check(Ov.DownsampleFactor(2) = 4, 'pyramid downsample factor tier2 = 4');
+    CheckNear(6.0, Ov.Value(0, 2, 1), 1e-6, 'pyramid zoom0 == full-res (frame2 bin1 = 6)');
+    CheckNear(3.0, Ov.Value(1, 0, 0), 1e-6, 'pyramid tier1[0][0] = max(1,3) = 3');
+    CheckNear(8.0, Ov.Value(1, 1, 1), 1e-6, 'pyramid tier1[1][1] = max(6,8) = 8');
+    CheckNear(7.0, Ov.Value(2, 0, 0), 1e-6, 'pyramid tier2[0][0] = max(3,7) = 7');
+    Check((Ov.Value(1, 0, 0) >= Ov.Value(0, 0, 0)) and (Ov.Value(1, 0, 0) >= Ov.Value(0, 1, 0)),
+      'pyramid coarser tier is a monotone (max) reduction');
+    Ov.TileForTimeRange(0, 3, 0, OvTs, OvTc);
+    Check((OvTs = 0) and (OvTc = 4), 'pyramid tile zoom0 range[0,3] -> 0..4');
+    Ov.TileForTimeRange(0, 3, 1, OvTs, OvTc);
+    Check((OvTs = 0) and (OvTc = 2), 'pyramid tile zoom1 range[0,3] -> 0..2');
+    Ov.TileForTimeRange(2, 3, 1, OvTs, OvTc);
+    Check((OvTs = 1) and (OvTc = 1), 'pyramid tile zoom1 range[2,3] -> tier frame 1');
+  finally
+    Ov.Free;
+  end;
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));
