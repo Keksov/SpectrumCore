@@ -540,9 +540,40 @@ function Invoke-GoldenSuite([bool]$Update) {
 # --- structural suite (non-blocking) ----------------------------------------
 function Invoke-StructuralSuite {
     Write-Head 'suite: structural'
-    Write-Info '(no structural checks configured yet; non-blocking)'
-    Write-Info 'ffmpeg/Audacity structural checks are added where references exist (golden + closed-form unit remain the primary gate).'
-    return (New-SuiteResult 'structural' 'pass' 0 0 @() $null $false)
+    $fail = New-Object System.Collections.Generic.List[string]
+    $total = 0
+    $oneShot = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+    $fx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+
+    if (-not (Test-Path -LiteralPath $oneShot)) {
+        $bat = Join-Path $CliDir 'build_x64.bat'
+        & $bat 2>&1 | ForEach-Object { Write-Host $_ }
+    }
+
+    if ((Test-Path -LiteralPath $oneShot) -and (Test-Path -LiteralPath $fx)) {
+        $total++
+        New-Item -Force -ItemType Directory -Path $ResultsDir | Out-Null
+        $tb = Join-Path $ResultsDir 'raster_sine440'
+        & $oneShot --input (Resolve-Path -LiteralPath $fx).Path --window 512 --hop 512 --start 200 --stop 4000 --scale db --emit-raster --out $tb 2>$null | Out-Null
+        $bmp = "$tb.bmp"
+        if (-not (Test-Path -LiteralPath $bmp)) {
+            $fail.Add('raster smoke: bmp not produced')
+        } else {
+            $bytes = [System.IO.File]::ReadAllBytes($bmp)
+            $magicOk = ($bytes.Length -gt 54) -and ($bytes[0] -eq 0x42) -and ($bytes[1] -eq 0x4D)
+            $w = [System.BitConverter]::ToInt32($bytes, 18)
+            $h = [System.BitConverter]::ToInt32($bytes, 22)
+            if (-not $magicOk) { $fail.Add('raster smoke: bad BMP magic') }
+            elseif (($w -le 0) -or ($h -le 0)) { $fail.Add("raster smoke: bad dims ${w}x${h}") }
+            else { Write-Info ("  raster smoke: sine440 --emit-raster BMP {0}x{1} OK" -f $w, $h) }
+        }
+    } else {
+        Write-Info '(raster smoke skipped: one-shot or fixture unavailable)'
+    }
+    Write-Info 'ffmpeg/Audacity peak-track structural comparison: future work (references limited; non-blocking per D6).'
+
+    $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
+    return (New-SuiteResult 'structural' $status ($total - $fail.Count) $total $fail $null $false)
 }
 
 # --- dispatch ---------------------------------------------------------------

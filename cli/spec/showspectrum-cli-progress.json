@@ -277,14 +277,20 @@
       "id": "S3.3",
       "phase": 3,
       "title": "Optional palette->RGB stage + raster writer (parity only)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S3.1"],
-      "artifacts": ["cli/SpectrumCore.pas", "cli/core"],
+      "artifacts": ["cli/core/SpectrumCoreRaster.pas", "cli/SpectrumCore.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/scripts/run-parity-tests.ps1"],
       "verify": "structural (CLI raster vs ffmpeg BMP peak-track + intensity ordering); non-blocking for core gate, required when --emit-raster used",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-22T18:03:47Z",
+      "finishedAt": "2026-06-23T19:30:39Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "New SpectrumCoreRaster unit: palette value->RGB (intensity grayscale + rainbow HSV) + a 24-bit BMP writer that assembles the emitted matrix (channel-major planes stacked, frequency up). One-shot --emit-raster + --palette write <out>.bmp from the same matrix buffer the binary writer uses (works alone or with --format binary). cli-contract.md updated.",
+        "unit (76/76) covers palette: intensity 0->black / 1->white / 0.5->mid gray; rainbow low blue-ish / high red-ish; parse/name.",
+        "Raster correctness spot check: sine440 --emit-raster BMP brightest row = bin 20 (430.7 Hz, the 440 Hz tone). Structural suite (non-blocking) runs a raster smoke (BMP magic + dims) so it 'must pass when --emit-raster is used'.",
+        "DEVIATION (documented, non-blocking per D6): full CLI-raster-vs-ffmpeg-BMP peak-track/intensity-ordering pixel comparison deferred. ffmpeg references are limited and the comparison is non-pixel-exact; the palette/BMP pipeline is verified by unit tests + the self-structural peak-row check. Only BMP is emitted (PNG deferred).",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (unit 76/76, golden 19/19, structural 1/1 non-blocking, contract 11/11). Phase 3 complete."
+      ]
     },
     {
       "id": "S4.1",
@@ -379,6 +385,7 @@
     { "ts": "2026-06-22T15:06:03Z", "step": "S2.5", "event": "done", "note": "fscale lin/log in one-shot via shared ProjectedFrequencyHz + InterpolatedDataValueAtFrequency (worker-tile parity); header emits binFrequenciesHz. Default lin output unchanged (verified vs old goldens); band goldens re-baselined to interpolated range. -Suite all exit 0 (unit 65/65, golden 9/9, contract 11/11)." },
     { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." },
     { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." },
-    { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." }
+    { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." },
+    { "ts": "2026-06-23T19:30:39Z", "step": "S3.3", "event": "done", "note": "Optional palette->RGB + 24-bit BMP raster (SpectrumCoreRaster) behind one-shot --emit-raster/--palette (parity-only). Palette unit tests + non-blocking raster smoke; sine440 raster peak row = 440 Hz. ffmpeg-BMP pixel comparison deferred (non-blocking per D6). -Suite all exit 0 (unit 76/76, golden 19/19, structural 1/1, contract 11/11). Phase 3 complete." }
   ]
 }

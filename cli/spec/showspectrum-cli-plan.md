@@ -313,7 +313,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     fixtures for a sampled parameter set).
   - DependsOn: S3.1.
 
-- [ ] **S3.3 — Optional palette→RGB stage + raster writer (parity only).**
+- [x] **S3.3 — Optional palette→RGB stage + raster writer (parity only).**
   - Actions: implement a palette family (e.g. intensity/rainbow/magma/viridis) as a pure
     value→RGB mapping plus a PNG/BMP writer behind `--emit-raster`. No axes/legend.
   - Verification: `structural` (CLI raster vs ffmpeg `showspectrum` BMP: peak-track and

@@ -19,7 +19,9 @@ SpectrumCore.exe [options]
 | `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log` |
 | `--mode <m>` | enum | combined | `combined` = one plane from `--channel`; `separate` = every channel emitted (each frame tagged with `channel`) |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` (stdout) or `binary` (matrix blob + manifest, requires `--out`) |
-| `--out <base>` | string | — | Output base path for `--format binary`; writes `<base>.bin` + `<base>.json` |
+| `--out <base>` | string | — | Output base path for `--format binary` / `--emit-raster` |
+| `--emit-raster` | flag | off | Also write `<base>.bmp` (parity-only palette stage; requires `--out`) |
+| `--palette <p>` | enum | intensity | Raster palette: `intensity` (grayscale) or `rainbow` |
 | `--scale <s>` | enum | db | Magnitude scale: `db`, `linear` (legacy), or the intensity family `lin`/`sqrt`/`cbrt`/`log`/`4thrt`/`5thrt` |
 | `--db-floor <n>` | float | -120.0 | dB floor for normalization |
 | `--db-ceil <n>` | float | 0.0 | dB ceiling for normalization |

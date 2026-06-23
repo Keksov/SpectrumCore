@@ -18,7 +18,8 @@ uses
   Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreSha256,
-  SpectrumCoreMatrixWriter;
+  SpectrumCoreMatrixWriter,
+  SpectrumCoreRaster;
 
 var
   Failures: Integer = 0;
@@ -102,6 +103,7 @@ var
   MFreqs, MTimes: array of Double;
   RtIdx: Integer;
   RtOk: Boolean;
+  PR, PG, PB: Byte;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -283,6 +285,20 @@ begin
   FreeMem(MR);
   DeleteFile(MPath + '.bin');
   DeleteFile(MPath + '.json');
+
+  { S3.3 palette -> RGB (parity-only raster stage) }
+  ValueToRgb(palIntensity, 0.0, PR, PG, PB);
+  Check((PR = 0) and (PG = 0) and (PB = 0), 'palette intensity 0.0 -> black');
+  ValueToRgb(palIntensity, 1.0, PR, PG, PB);
+  Check((PR = 255) and (PG = 255) and (PB = 255), 'palette intensity 1.0 -> white');
+  ValueToRgb(palIntensity, 0.5, PR, PG, PB);
+  Check((PR >= 126) and (PR <= 129) and (PR = PG) and (PG = PB), 'palette intensity 0.5 -> mid gray');
+  ValueToRgb(palRainbow, 0.0, PR, PG, PB);
+  Check(PB > PR, 'palette rainbow low -> blue-ish (B>R)');
+  ValueToRgb(palRainbow, 1.0, PR, PG, PB);
+  Check(PR > PB, 'palette rainbow high -> red-ish (R>B)');
+  Check(ParsePaletteKind('rainbow') = palRainbow, 'parse palette rainbow');
+  Check(PaletteKindName(palIntensity) = 'intensity', 'palette name intensity');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));

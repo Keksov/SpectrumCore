@@ -20,7 +20,8 @@ uses
   SpectrumCoreAnalysisConfig,
   SpectrumCoreWavReader,
   SpectrumCoreFftwAnalysis,
-  SpectrumCoreMatrixWriter;
+  SpectrumCoreMatrixWriter,
+  SpectrumCoreRaster;
 
 { ---- Argument parsing ---- }
 
@@ -48,7 +49,10 @@ type
     Scale:      TAnalysisIntensityScale; { used when ScaleMode = csmScaled }
     ScaleName:  string;                  { token echoed in the header }
     FormatBinary: Boolean;               { false = jsonl (stdout); true = binary matrix }
-    OutBase:    string;                  { output base path for --format binary }
+    OutBase:    string;                  { output base path for --format binary / --emit-raster }
+    EmitRaster: Boolean;                 { also write <out>.bmp (parity-only palette stage) }
+    Palette:    TPaletteKind;
+    PaletteName: string;
   end;
 
 const
@@ -79,7 +83,9 @@ begin
   WriteLn('  --stop    <hz>      High frequency bound in Hz (default: 0 = Nyquist)');
   WriteLn('  --saturation <f>   Color saturation for the optional palette stage (default: 1.0)');
   WriteLn('  --format  <fmt>     Output format: jsonl (stdout) | binary  (default: jsonl)');
-  WriteLn('  --out     <base>    Output base path for --format binary (writes <base>.bin + <base>.json)');
+  WriteLn('  --out     <base>    Output base path for --format binary / --emit-raster');
+  WriteLn('  --emit-raster       Also write <base>.bmp (parity-only palette stage; needs --out)');
+  WriteLn('  --palette <p>       Raster palette: intensity | rainbow  (default: intensity)');
   WriteLn('');
   WriteLn('Output (stdout, JSON-lines):');
   WriteLn('  Line 1: {"type":"header",...}');
@@ -117,6 +123,9 @@ begin
   AArgs.ScaleName  := 'db';
   AArgs.FormatBinary := False;
   AArgs.OutBase    := '';
+  AArgs.EmitRaster := False;
+  AArgs.Palette    := palIntensity;
+  AArgs.PaletteName := 'intensity';
 
   i := 1;
   while i <= ParamCount do
@@ -291,6 +300,19 @@ begin
       Inc(i);
       if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --out requires a value'); Result := 1; Exit; end;
       AArgs.OutBase := ParamStr(i);
+    end
+    else if s = '--emit-raster' then
+      AArgs.EmitRaster := True
+    else if s = '--palette' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --palette requires a value'); Result := 1; Exit; end;
+      try
+        AArgs.Palette := ParsePaletteKind(ParamStr(i));
+        AArgs.PaletteName := PaletteKindName(AArgs.Palette);
+      except
+        on E: Exception do begin WriteLn(StdErr, 'ERROR: ', E.Message); Result := 1; Exit; end;
+      end;
     end
     else
     begin
@@ -536,9 +558,9 @@ begin
     Halt(2);
   end;
 
-  if Args.FormatBinary and (Args.OutBase = '') then
+  if (Args.FormatBinary or Args.EmitRaster) and (Args.OutBase = '') then
   begin
-    WriteLn(StdErr, 'ERROR: --format binary requires --out <base>');
+    WriteLn(StdErr, 'ERROR: --format binary / --emit-raster require --out <base>');
     Halt(1);
   end;
 
@@ -585,9 +607,9 @@ begin
     FrameCountVal := Analysis.FrameCount;
     DurationVal := Analysis.DurationSec;
 
-    if Args.FormatBinary then
+    if Args.FormatBinary or Args.EmitRaster then
     begin
-      { Binary matrix: channel-major float32 planes + JSON manifest. }
+      { Build the full channel-major matrix once; write binary and/or raster. }
       if Args.ChannelMode = acmSeparate then MatChannels := ChannelCount else MatChannels := 1;
       SetLength(FrameTimes, FrameCountVal);
       for FrameIdx := 0 to FrameCountVal - 1 do
@@ -611,11 +633,21 @@ begin
           end;
         end;
 
-      WriteSpectrumMatrix(Args.OutBase, MatChannels, FrameCountVal, BinCount, @MatBuf[0],
-        Cfg, Analysis.SampleRate, BinFreqs, FrameTimes, ValueSemantics(Args, Cfg),
-        Args.InputPath);
-      WriteLn(StdErr, Format('wrote %s.bin (%d ch x %d frames x %d bins) + %s.json',
-        [Args.OutBase, MatChannels, FrameCountVal, BinCount, Args.OutBase]));
+      if Args.FormatBinary then
+      begin
+        WriteSpectrumMatrix(Args.OutBase, MatChannels, FrameCountVal, BinCount, @MatBuf[0],
+          Cfg, Analysis.SampleRate, BinFreqs, FrameTimes, ValueSemantics(Args, Cfg),
+          Args.InputPath);
+        WriteLn(StdErr, Format('wrote %s.bin (%d ch x %d frames x %d bins) + %s.json',
+          [Args.OutBase, MatChannels, FrameCountVal, BinCount, Args.OutBase]));
+      end;
+      if Args.EmitRaster then
+      begin
+        WriteSpectrumRasterBmp(Args.OutBase + '.bmp', MatChannels, FrameCountVal, BinCount,
+          @MatBuf[0], Args.Palette);
+        WriteLn(StdErr, Format('wrote %s.bmp (%d x %d, palette %s)',
+          [Args.OutBase, FrameCountVal, MatChannels * BinCount, Args.PaletteName]));
+      end;
     end
     else
     begin
