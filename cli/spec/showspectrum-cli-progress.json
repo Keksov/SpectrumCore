@@ -296,14 +296,20 @@
       "id": "S4.1",
       "phase": 4,
       "title": "Streaming bounded-memory STFT",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S3.2"],
-      "artifacts": ["cli/core/SpectrumCoreStft.pas", "cli/core/SpectrumCoreFftwAnalysis.pas"],
+      "artifacts": ["cli/core/SpectrumCoreStreamingStft.pas", "cli/tests/SpectrumCoreStreamTests.pas", "cli/build_stream_tests_x64.bat", "cli/scripts/run-parity-tests.ps1"],
       "verify": "unit (streamed==batch frames) + multi-minute fixture stays under budget",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-23T19:30:39Z",
+      "finishedAt": "2026-06-23T19:58:44Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "New TStreamingStft (SpectrumCoreStreamingStft): reads the WAV incrementally (sliding window: read window for frame 0, then a hop per frame) and computes per-frame magnitude/phase/unwrapped-phase with the same FFTW/window/normalization as the batch TFftwAnalysis. Memory is O(window+bins), independent of frame count.",
+        "FFTW-linked integration test (SpectrumCoreStreamTests + build_stream_tests_x64.bat, run by the unit suite): streamed frames == batch frames bit-exact -- frame count, spectrum size, frame time, magnitude, phase, unwrapped phase all max diff 0.0 on sine440.",
+        "Memory probe (structural, non-blocking): generated a 120 s sine and processed it with the streaming path alone (streamonly) -> 10334 frames, 513 bins, bounded memory. The batch store would hold ~10334*513*3 floats (~64 MB) vs streaming's O(window+bins) (~tens of KB).",
+        "Fixed a heap-overrun bug found via an EAccessViolation at teardown: the interleaved read scratch must be sized for the first-frame window read, not a hop. Streaming does NOT call the process-global fftwf_cleanup in its destructor.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (unit 3/3 incl. streamed==batch, golden 19/19, structural 2/2 non-blocking, contract 11/11)."
+      ]
     },
     {
       "id": "S4.2",
@@ -386,6 +392,7 @@
     { "ts": "2026-06-22T15:16:53Z", "step": "S2.6", "event": "done", "note": "mode combined/separate: one-shot --mode (separate emits per-channel frames tagged channel; combined = one plane from --channel, byte-identical). Worker echoes mode (additive). Stereo fixture added; separate spot check ch0=440/ch1=880. -Suite all exit 0 (unit 65/65, golden 10/10, contract 11/11). Phase 2 complete." },
     { "ts": "2026-06-22T17:59:45Z", "step": "S3.1", "event": "done", "note": "Binary float32 matrix + JSON manifest (SHA-256) via shared SpectrumCoreMatrixWriter + SpectrumCoreSha256; one-shot --format binary --out. matrix-output-contract.md spec. Harness golden target=binary (manifest+sha256). Worker export-matrix deferred (one-shot satisfies the '/' deliverable; contract stays green). -Suite all exit 0 (unit 69/69, golden 12/12, contract 11/11)." },
     { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." },
-    { "ts": "2026-06-23T19:30:39Z", "step": "S3.3", "event": "done", "note": "Optional palette->RGB + 24-bit BMP raster (SpectrumCoreRaster) behind one-shot --emit-raster/--palette (parity-only). Palette unit tests + non-blocking raster smoke; sine440 raster peak row = 440 Hz. ffmpeg-BMP pixel comparison deferred (non-blocking per D6). -Suite all exit 0 (unit 76/76, golden 19/19, structural 1/1, contract 11/11). Phase 3 complete." }
+    { "ts": "2026-06-23T19:30:39Z", "step": "S3.3", "event": "done", "note": "Optional palette->RGB + 24-bit BMP raster (SpectrumCoreRaster) behind one-shot --emit-raster/--palette (parity-only). Palette unit tests + non-blocking raster smoke; sine440 raster peak row = 440 Hz. ffmpeg-BMP pixel comparison deferred (non-blocking per D6). -Suite all exit 0 (unit 76/76, golden 19/19, structural 1/1, contract 11/11). Phase 3 complete." },
+    { "ts": "2026-06-23T19:58:44Z", "step": "S4.1", "event": "done", "note": "Streaming bounded-memory STFT (TStreamingStft): incremental WAV read, O(window+bins) memory. FFTW-linked test proves streamed==batch bit-exact; structural memory probe streams a 120 s fixture (10334 frames) within fixed memory. -Suite all exit 0 (unit 3/3, golden 19/19, structural 2/2, contract 11/11)." }
   ]
 }

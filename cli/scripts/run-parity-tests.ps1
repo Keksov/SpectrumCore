@@ -196,6 +196,22 @@ function Invoke-UnitSuite {
         }
     }
 
+    # S4.1: FFTW-linked streaming-vs-batch integration test
+    $total++
+    $streamExe = Join-Path $CliDir 'build/x64/SpectrumCoreStreamTests.exe'
+    $streamFx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+    & (Join-Path $CliDir 'build_stream_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        $fail.Add("stream test build failed (exit $LASTEXITCODE)")
+    } elseif (-not (Test-Path -LiteralPath $streamExe)) {
+        $fail.Add('stream test exe not produced')
+    } elseif (-not (Test-Path -LiteralPath $streamFx)) {
+        $fail.Add('stream test fixture missing')
+    } else {
+        & $streamExe (Resolve-Path -LiteralPath $streamFx).Path 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { $fail.Add("streaming-vs-batch test failed (exit $LASTEXITCODE)") }
+    }
+
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'unit' $status ($total - $fail.Count) $total $fail $null)
 }
@@ -569,6 +585,26 @@ function Invoke-StructuralSuite {
         }
     } else {
         Write-Info '(raster smoke skipped: one-shot or fixture unavailable)'
+    }
+
+    # S4.1: streaming memory probe -- process a multi-minute fixture with the
+    # streaming path alone (bounded O(window+bins) regardless of duration).
+    $streamExe = Join-Path $CliDir 'build/x64/SpectrumCoreStreamTests.exe'
+    $ffmpeg = Join-Path $RepoRoot 'lib/build/ffmpeg-win64/install/bin/ffmpeg.exe'
+    if ((Test-Path -LiteralPath $streamExe) -and (Test-Path -LiteralPath $ffmpeg)) {
+        $longDir = Join-Path $CliDir 'tmp'
+        New-Item -Force -ItemType Directory -Path $longDir | Out-Null
+        $longWav = Join-Path $longDir 'longfix_120s.wav'
+        if (-not (Test-Path -LiteralPath $longWav)) {
+            & $ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=120' -ar 44100 -ac 1 -c:a pcm_s16le $longWav 2>$null | Out-Null
+        }
+        if (Test-Path -LiteralPath $longWav) {
+            $total++
+            & $streamExe $longWav 'streamonly' 2>&1 | ForEach-Object { Write-Host "  $_" }
+            if ($LASTEXITCODE -ne 0) { $fail.Add('streaming memory probe: non-zero exit on 120s fixture') }
+        }
+    } else {
+        Write-Info '(streaming memory probe skipped: stream test exe or ffmpeg unavailable)'
     }
     Write-Info 'ffmpeg/Audacity peak-track structural comparison: future work (references limited; non-blocking per D6).'
 

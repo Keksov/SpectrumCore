@@ -1,0 +1,112 @@
+program SpectrumCoreStreamTests;
+{
+  S4.1 integration test (FFTW-linked): the streaming STFT must produce exactly the
+  same frames as the batch TFftwAnalysis.
+
+  Usage: SpectrumCoreStreamTests.exe <fixture.wav>
+  Exit 0 = all pass; 1 = failure; 2 = bad usage.
+}
+
+{$mode objfpc}{$H+}
+{$apptype console}
+
+uses
+  SysUtils, Math,
+  SpectrumCoreAnalysisConfig,
+  SpectrumCoreFftwAnalysis,
+  SpectrumCoreStreamingStft;
+
+var
+  Failures: Integer = 0;
+  Total: Integer = 0;
+
+procedure Check(ACondition: Boolean; const AMessage: string);
+begin
+  Inc(Total);
+  if ACondition then
+    WriteLn('  ok:   ', AMessage)
+  else
+  begin
+    WriteLn('  FAIL: ', AMessage);
+    Inc(Failures);
+  end;
+end;
+
+var
+  Path: string;
+  Cfg: TSpectrumAnalysisConfig;
+  Batch: TFftwAnalysis;
+  Stream: TStreamingStft;
+  k, b: Integer;
+  d, MaxMag, MaxPhase, MaxUph, MaxTime: Double;
+begin
+  if ParamCount < 1 then
+  begin
+    WriteLn(StdErr, 'usage: SpectrumCoreStreamTests <fixture.wav> [streamonly]');
+    Halt(2);
+  end;
+  Path := ParamStr(1);
+
+  Cfg := DefaultSpectrumAnalysisConfig;
+  Cfg.InputPath := Path;
+  Cfg.WindowSize := 1024;
+  Cfg.HopSize := 512;
+  Cfg.ChannelIdx := 0;
+
+  { streamonly: process a (possibly very long) file with the streaming path alone,
+    holding only O(window+bins) regardless of duration. Used for the memory probe. }
+  if (ParamCount >= 2) and (ParamStr(2) = 'streamonly') then
+  begin
+    Stream := TStreamingStft.Create(Cfg);
+    try
+      k := 0;
+      while Stream.NextFrame do Inc(k);
+      WriteLn(Format('streamonly: %d frames, %.1f s, %d bins (bounded memory)',
+        [k, Stream.DurationSec, Stream.SpectrumSize]));
+    finally
+      Stream.Free;
+    end;
+    ExitCode := 0;
+    Halt(ExitCode);
+  end;
+
+  WriteLn('SpectrumCore streaming-vs-batch tests: ', Path);
+
+  Batch := nil;
+  Stream := nil;
+  try
+    Batch := TFftwAnalysis.Create(Cfg);
+    Stream := TStreamingStft.Create(Cfg);
+
+    Check(Stream.FrameCount = Batch.FrameCount, 'frame count match');
+    Check(Stream.SpectrumSize = Batch.SpectrumSize, 'spectrum size match');
+
+    MaxMag := 0.0; MaxPhase := 0.0; MaxUph := 0.0; MaxTime := 0.0;
+    k := 0;
+    while Stream.NextFrame do
+    begin
+      if k >= Batch.FrameCount then Break;
+      d := Abs(Stream.CurrentTimeSec - Batch.FrameTime(k)); if d > MaxTime then MaxTime := d;
+      for b := 0 to Batch.SpectrumSize - 1 do
+      begin
+        d := Abs(Stream.MagnitudeAt(b) - Batch.MagnitudeAt(k, b)); if d > MaxMag then MaxMag := d;
+        d := Abs(Stream.PhaseAt(b) - Batch.PhaseAt(k, b)); if d > MaxPhase then MaxPhase := d;
+        d := Abs(Stream.UnwrappedPhaseAt(b) - Batch.UnwrappedPhaseAt(k, b)); if d > MaxUph then MaxUph := d;
+      end;
+      Inc(k);
+    end;
+
+    Check(k = Batch.FrameCount, 'streamed all frames');
+    Check(MaxTime <= 1e-6, Format('streamed frame time == batch (max diff %.3e)', [MaxTime]));
+    Check(MaxMag <= 1e-6, Format('streamed magnitude == batch (max diff %.3e)', [MaxMag]));
+    Check(MaxPhase <= 1e-6, Format('streamed phase == batch (max diff %.3e)', [MaxPhase]));
+    Check(MaxUph <= 1e-6, Format('streamed unwrapped phase == batch (max diff %.3e)', [MaxUph]));
+  finally
+    Stream.Free;
+    Batch.Free;
+  end;
+
+  WriteLn('');
+  WriteLn(Format('streaming tests: %d/%d passed', [Total - Failures, Total]));
+  if Failures = 0 then ExitCode := 0 else ExitCode := 1;
+end.

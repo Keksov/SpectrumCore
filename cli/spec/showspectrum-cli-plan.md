@@ -323,7 +323,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 4 — Long-file streaming & overview pyramid (time-slider support)
 
-- [ ] **S4.1 — Streaming bounded-memory STFT.**
+- [x] **S4.1 — Streaming bounded-memory STFT.**
   - Actions: add a streaming analysis path that processes long inputs within a configurable
     memory budget (frames produced/consumed without holding the whole file).
   - Verification: `unit` (streamed frames == batch frames on a medium fixture) +
