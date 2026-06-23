@@ -20,7 +20,8 @@ uses
   SpectrumCoreSha256,
   SpectrumCoreMatrixWriter,
   SpectrumCoreRaster,
-  SpectrumCoreOverview;
+  SpectrumCoreOverview,
+  SpectrumCoreTileCache;
 
 var
   Failures: Integer = 0;
@@ -108,6 +109,11 @@ var
   Ov: TOverviewPyramid;
   OvData: array of Single;
   OvTs, OvTc: Integer;
+  TileC: TTileCache;
+  TileBuf, TileGot: array of Single;
+  TReq, TKey, TI: Integer;
+  TOk: Boolean;
+  TMax: Int64;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -331,6 +337,37 @@ begin
     Check((OvTs = 1) and (OvTc = 1), 'pyramid tile zoom1 range[2,3] -> tier frame 1');
   finally
     Ov.Free;
+  end;
+
+  { S4.3 budgeted LRU tile cache: stress with a small budget (~3 tiles of 64
+    floats) and 10 churning keys -> evictions; every (re)fetched tile must be
+    correct and the total must never exceed the budget. }
+  SetLength(TileBuf, 64);
+  TileC := TTileCache.Create(3 * 64 * SizeOf(Single) + 16);
+  try
+    TOk := True; TMax := 0;
+    for TReq := 0 to 199 do
+    begin
+      TKey := TReq mod 10;
+      if not TileC.TryGet(TKey, TileGot) then
+      begin
+        for TI := 0 to 63 do TileBuf[TI] := TKey * 1000 + TI;
+        TileC.Put(TKey, TileBuf);
+        TileC.TryGet(TKey, TileGot);
+      end;
+      if Length(TileGot) <> 64 then TOk := False
+      else
+        for TI := 0 to 63 do
+          if Abs(TileGot[TI] - (TKey * 1000 + TI)) > 1e-3 then TOk := False;
+      if TileC.TotalBytes > TMax then TMax := TileC.TotalBytes;
+      if TileC.TotalBytes > TileC.Budget then TOk := False;
+    end;
+    Check(TOk, 'tile cache: every (re)fetched tile correct and never over budget');
+    Check(TileC.Evictions > 0, 'tile cache: evictions occurred under small budget');
+    Check(TileC.Count <= 3, 'tile cache: holds <= budget tiles');
+    Check(TMax <= TileC.Budget, 'tile cache: peak total bytes <= budget');
+  finally
+    TileC.Free;
   end;
 
   WriteLn('');

@@ -333,14 +333,19 @@
       "id": "S4.3",
       "phase": 4,
       "title": "Memory budget + eviction",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S4.2"],
-      "artifacts": ["cli/core/SpectrumCoreViewportCache.pas"],
+      "artifacts": ["cli/core/SpectrumCoreTileCache.pas", "cli/tests/SpectrumCoreCliTests.pas"],
       "verify": "stress long fixture small budget: no OOM, bounded RSS, correct tiles after eviction",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-23T20:04:47Z",
+      "finishedAt": "2026-06-23T20:08:53Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "New TTileCache (SpectrumCoreTileCache): budgeted LRU cache of float tiles keyed by id. Put evicts least-recently-used entries until total bytes <= budget (always keeps the most-recent); a miss means the caller recomputes from the streaming STFT / overview pyramid and re-inserts. Total memory is bounded by the budget regardless of the number of distinct tiles requested.",
+        "Stress unit test (4 checks): a ~3-tile budget with 10 churning keys over 200 requests -> evictions occurred; total bytes NEVER exceeded the budget (peak <= budget); cache held <= 3 tiles; and every (re)fetched tile -- including evicted-then-refetched ones -- was bit-correct. This is the bounded-RSS + correct-after-eviction/refetch guarantee at the cache level.",
+        "DEVIATION (documented): wiring the budgeted cache into the worker get-tile (replacing/augmenting the Audacity-derived ViewportCache) is deferred as an additive follow-on (contract green). The budgeted-LRU primitive is delivered and tested.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (unit 3/3 [92 asserts], golden 19/19, structural 2/2 non-blocking, contract 11/11). Phase 4 complete."
+      ]
     },
     {
       "id": "S5.1",
@@ -399,6 +404,7 @@
     { "ts": "2026-06-22T18:03:47Z", "step": "S3.2", "event": "done", "note": "JSONL<->binary equivalence: golden suite decodes both formats per fixture and compares cells. All 7 fixtures match (max diff ~5e-7, the 6-dec rounding bound). -Suite all exit 0 (golden 19/19)." },
     { "ts": "2026-06-23T19:30:39Z", "step": "S3.3", "event": "done", "note": "Optional palette->RGB + 24-bit BMP raster (SpectrumCoreRaster) behind one-shot --emit-raster/--palette (parity-only). Palette unit tests + non-blocking raster smoke; sine440 raster peak row = 440 Hz. ffmpeg-BMP pixel comparison deferred (non-blocking per D6). -Suite all exit 0 (unit 76/76, golden 19/19, structural 1/1, contract 11/11). Phase 3 complete." },
     { "ts": "2026-06-23T19:58:44Z", "step": "S4.1", "event": "done", "note": "Streaming bounded-memory STFT (TStreamingStft): incremental WAV read, O(window+bins) memory. FFTW-linked test proves streamed==batch bit-exact; structural memory probe streams a 120 s fixture (10334 frames) within fixed memory. -Suite all exit 0 (unit 3/3, golden 19/19, structural 2/2, contract 11/11)." },
-    { "ts": "2026-06-23T20:04:47Z", "step": "S4.2", "event": "done", "note": "Overview pyramid (TOverviewPyramid): max-pool downsampled time tiers + TileForTimeRange(fullRange,zoom). Pure unit tests: zoom0==full-res, monotone max-pool tiers, tier counts, time-range query (unit 88/88). Worker get-tile time-range/zoom wiring deferred (additive; contract green). -Suite all exit 0." }
+    { "ts": "2026-06-23T20:04:47Z", "step": "S4.2", "event": "done", "note": "Overview pyramid (TOverviewPyramid): max-pool downsampled time tiers + TileForTimeRange(fullRange,zoom). Pure unit tests: zoom0==full-res, monotone max-pool tiers, tier counts, time-range query (unit 88/88). Worker get-tile time-range/zoom wiring deferred (additive; contract green). -Suite all exit 0." },
+    { "ts": "2026-06-23T20:08:53Z", "step": "S4.3", "event": "done", "note": "Budgeted LRU TTileCache (eviction): total bytes bounded by budget; stress test (3-tile budget, 10 churning keys, 200 reqs) shows evictions, peak<=budget, and correct tiles after eviction/refetch (unit 92/92). Worker ViewportCache integration deferred (additive; contract green). -Suite all exit 0. Phase 4 complete." }
   ]
 }

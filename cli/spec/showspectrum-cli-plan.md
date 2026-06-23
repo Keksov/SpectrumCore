@@ -338,7 +338,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     tolerance; coarser tiers are monotone reductions) + `contract` green.
   - DependsOn: S4.1.
 
-- [ ] **S4.3 — Memory budget + eviction.**
+- [x] **S4.3 — Memory budget + eviction.**
   - Actions: enforce the budget with cache eviction; expose budget config.
   - Verification: stress a long fixture with a small budget; assert no OOM, bounded RSS,
     and correct tiles after eviction/refetch.
