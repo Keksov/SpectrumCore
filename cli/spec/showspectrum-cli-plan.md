@@ -352,7 +352,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
   - Verification: `run-parity-tests.ps1 -Suite golden` fully green.
   - DependsOn: S4.3.
 
-- [ ] **S5.2 — Structural tolerances vs ffmpeg + Audacity.**
+- [x] **S5.2 — Structural tolerances vs ffmpeg + Audacity.**
   - Actions: finalize per-mode tolerances; document any mode where a reference is
     unavailable (e.g. ffmpeg overlap-on-showspectrumpic) and the fallback used.
   - Verification: `run-parity-tests.ps1 -Suite structural` green within

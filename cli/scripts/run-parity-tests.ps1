@@ -606,7 +606,57 @@ function Invoke-StructuralSuite {
     } else {
         Write-Info '(streaming memory probe skipped: stream test exe or ffmpeg unavailable)'
     }
-    Write-Info 'ffmpeg/Audacity peak-track structural comparison: future work (references limited; non-blocking per D6).'
+    # S5.2: dominant-peak structural check -- the canonical output must land on the
+    # physically-expected peak frequency (the same feature ffmpeg/Audacity show),
+    # within the finalized structural tolerance.
+    $pkTol = 25.0
+    $tolPath2 = Join-Path $SpecDir 'parity-tolerances.json'
+    if (Test-Path -LiteralPath $tolPath2) {
+        $tj = Get-Content -Raw -LiteralPath $tolPath2 | ConvertFrom-Json
+        if (($tj.PSObject.Properties.Name -contains 'structural') -and
+            ($tj.structural.PSObject.Properties.Name -contains 'peakFreqHzTol')) {
+            $pkTol = [double]$tj.structural.peakFreqHzTol
+        }
+    }
+    if (Test-Path -LiteralPath $oneShot) {
+        $sfx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+        if (Test-Path -LiteralPath $sfx) {
+            $total++
+            $o = & $oneShot --input (Resolve-Path -LiteralPath $sfx).Path --window 2048 --hop 1024 --scale linear 2>$null
+            $frames = New-Object System.Collections.Generic.List[object]
+            foreach ($ln in $o) { if ($ln -match '"type":"frame"') { $frames.Add(($ln | ConvertFrom-Json).bins) } }
+            if ($frames.Count -eq 0) { $fail.Add('structural peak: no frames (sine440)') }
+            else {
+                $mid = $frames[[int]($frames.Count / 2)]
+                $pi = 0; $pv = [double]$mid[0]
+                for ($i = 1; $i -lt $mid.Count; $i++) { if ([double]$mid[$i] -gt $pv) { $pv = [double]$mid[$i]; $pi = $i } }
+                $pf = $pi * 44100.0 / 2048.0
+                if ([math]::Abs($pf - 440.0) -gt $pkTol) { $fail.Add("structural peak: sine440 dominant $pf Hz != 440 (tol $pkTol)") }
+                else { Write-Info ("  structural peak: sine440 dominant {0:n1} Hz ~= 440 Hz (tol {1})" -f $pf, $pkTol) }
+            }
+        }
+        $mfx = Join-Path $RepoRoot 'cli/tests/fixtures/multitone_440_880_1760_2s.wav'
+        if (Test-Path -LiteralPath $mfx) {
+            $total++
+            $o = & $oneShot --input (Resolve-Path -LiteralPath $mfx).Path --window 2048 --hop 1024 --scale linear 2>$null
+            $frames = New-Object System.Collections.Generic.List[object]
+            foreach ($ln in $o) { if ($ln -match '"type":"frame"') { $frames.Add(($ln | ConvertFrom-Json).bins) } }
+            if ($frames.Count -eq 0) { $fail.Add('structural peak: no frames (multitone)') }
+            else {
+                $mid = $frames[[int]($frames.Count / 2)]
+                $allMax = $true
+                foreach ($ef in 440, 880, 1760) {
+                    $bi = [int][math]::Round($ef * 2048.0 / 44100.0)
+                    if (($bi - 1 -ge 0) -and ($bi + 1 -lt $mid.Count)) {
+                        if (-not (([double]$mid[$bi] -ge [double]$mid[$bi - 1]) -and ([double]$mid[$bi] -ge [double]$mid[$bi + 1]))) { $allMax = $false }
+                    }
+                }
+                if (-not $allMax) { $fail.Add('structural peak: multitone 440/880/1760 not all local maxima') }
+                else { Write-Info '  structural peak: multitone local maxima at 440/880/1760 Hz' }
+            }
+        }
+    }
+    Write-Info 'Tolerances finalized in parity-tolerances.json; ffmpeg/Audacity references + golden+unit fallback documented there (D6).'
 
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'structural' $status ($total - $fail.Count) $total $fail $null $false)

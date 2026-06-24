@@ -1,10 +1,19 @@
 {
   "schemaVersion": 1,
-  "note": "Seed numeric tolerances for the parity harness (S0.2). Numbers compare within abs OR rel; strings/booleans compare exactly. Per-mode values are finalized in S5.2.",
+  "note": "Per-mode numeric tolerances + structural tolerances (finalized in S5.2). Numbers compare within abs OR rel; strings/booleans compare exactly (e.g. the manifest sha256, which locks the binary blob).",
   "default": { "abs": 1e-6, "rel": 1e-4 },
   "profiles": {
-    "jsonl-db":      { "abs": 1e-4, "rel": 1e-3 },
-    "jsonl-linear":  { "abs": 1e-6, "rel": 1e-4 },
-    "binary-matrix": { "abs": 1e-6, "rel": 1e-4 }
+    "jsonl-db":      { "abs": 1e-4, "rel": 1e-3, "note": "normalized [0,1] dB; absorbs ~6-decimal output rounding" },
+    "jsonl-linear":  { "abs": 1e-6, "rel": 1e-4, "note": "raw linear magnitude / radians (phase modes)" },
+    "binary-matrix": { "abs": 1e-6, "rel": 1e-4, "note": "manifest scalar/array fields; the float32 blob itself is locked exactly by the manifest sha256" }
+  },
+  "structural": {
+    "peakFreqHzTol": 25.0,
+    "note": "Structural features (dominant-peak frequency, peak track, intensity ordering) are compared within tolerance, never pixel-exact (D6). peakFreqHzTol ~= one FFT bin at window 2048 / 44.1 kHz.",
+    "references": {
+      "ffmpeg": "lib/audacity/master/research/ffmpeg/<fixture>/showspectrum-fullframe-{magnitude,phase,uphase}.bmp -- BMP-only; the local ffmpeg rejects overlap on showspectrumpic, so showspectrum:slide=fullframe is used. Present for the 7 R5A fixtures at default params only.",
+      "audacity": "lib/audacity/master/research/audacity/<fixture>/ captures (R5A parity baseline).",
+      "fallback": "Modes/params without an external raster reference (the intensity scale family, the full win_func set, gain/drange/saturation, the binary matrix) are gated by deterministic golden regression + closed-form unit tests (D6). The structural suite's dominant-peak check confirms the canonical CLI output lands on the physically-expected peak frequency that ffmpeg/Audacity also show; a pixel/peak-track parse of the ffmpeg BMPs is non-blocking future work (ffmpeg output geometry/legend differs)."
+    }
   }
 }
