@@ -381,6 +381,41 @@ function Invoke-ContractSuite {
                 }
             }
 
+            # --- W3 cross-check: budgeted whole-tile cache (hit / eviction / correctness) ---
+            $reopen = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; tileCacheBudgetBytes = 1024 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $reopen) 'open-analysis' @('frameCount') $fail
+            $req0 = [ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 4; viewBinCount = 32 }
+            $m0 = Invoke-WorkerCmd $proc $req0   # cold: miss
+            $h0 = Invoke-WorkerCmd $proc $req0   # warm: same key -> hit
+            $total++
+            if (($null -eq $m0) -or ($null -eq $h0) -or ($m0.tileCacheHit) -or (-not $h0.tileCacheHit)) {
+                $fail.Add("W3: expected miss-then-hit (hit0=$($m0.tileCacheHit), hit1=$($h0.tileCacheHit))")
+            } else { Write-Host '  W3: repeat get-tile -> tileCacheHit true' }
+            $ref0 = @($h0.frames)
+            # churn distinct ranges to force evictions under the 1024-byte budget (512 B/tile)
+            foreach ($fs in 8, 16, 24, 32, 40) { [void](Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = $fs; frameCount = 4; viewBinCount = 32 })) }
+            $afterChurn = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 40; frameCount = 4; viewBinCount = 32 })
+            $total++
+            if (($null -eq $afterChurn) -or ([int]$afterChurn.tileCacheEvictions -le 0) -or ([int64]$afterChurn.tileCacheBytes -gt 1024)) {
+                $fail.Add("W3: budget not enforced (evictions=$($afterChurn.tileCacheEvictions), bytes=$($afterChurn.tileCacheBytes), budget=1024)")
+            } else { Write-Host ("  W3: budget enforced (evictions={0}, bytes={1} <= 1024)" -f $afterChurn.tileCacheEvictions, $afterChurn.tileCacheBytes) }
+            # frameStart 0 was evicted -> recomputed (miss) and bit-identical to the original
+            $re0 = Invoke-WorkerCmd $proc $req0
+            $total++
+            if (($null -eq $re0) -or ($re0.tileCacheHit)) {
+                $fail.Add("W3: evicted tile expected miss (hit=$($re0.tileCacheHit))")
+            } else {
+                $rf = @($re0.frames); $okEv = ($rf.Count -eq $ref0.Count); $maxd = 0.0
+                for ($fi = 0; $fi -lt $rf.Count -and $okEv; $fi++) {
+                    $a = @($ref0[$fi].bins); $b = @($rf[$fi].bins)
+                    if ($a.Count -ne $b.Count) { $okEv = $false; break }
+                    for ($bi = 0; $bi -lt $a.Count; $bi++) { $d = [math]::Abs([double]$a[$bi] - [double]$b[$bi]); if ($d -gt $maxd) { $maxd = $d } }
+                }
+                if (-not $okEv) { $fail.Add('W3: recomputed tile shape mismatch') }
+                elseif ($maxd -gt 1e-6) { $fail.Add("W3: recomputed evicted tile != original (max diff $maxd)") }
+                else { Write-Host ("  W3: evicted tile recomputed identically (max diff {0:e2})" -f $maxd) }
+            }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 

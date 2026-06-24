@@ -1,6 +1,6 @@
 # Worker Integration Plan (follow-on to showspectrum-cli)
 
-Status: **in progress** — W2 done (2026-06-24); W3, W1 remaining
+Status: **in progress** — W2, W3 done (2026-06-24); W1 remaining
 Created: 2026-06-23
 Parent plan: [showspectrum-cli-plan.md](showspectrum-cli-plan.md)
 Authoritative parent ledger: [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
@@ -53,14 +53,16 @@ Recorded in the parent ledger `log[]`:
   Implementation note: the pyramid is built per request over the requested range (W3 will add
   the byte-budgeted result cache).
 
-### W3 — budgeted tile cache in the worker
-- Actions: route `get-tile` results through `TTileCache`, keyed by
-  `(tier, frameStart, frameCount, binCount, viewport signature)`. Expose a budget
-  (open-analysis param and/or env var). Decide whether to retire or keep the
-  Audacity-derived `SpectrumCoreViewportCache` (the new cache adds a hard byte budget;
-  the old one is a reuse/correction cache — they can coexist).
-- Verify: stress a long fixture with a small budget → bounded worker memory, correct
-  tiles after eviction/refetch; `contract` suite green.
+### W3 — budgeted tile cache in the worker — DONE 2026-06-24
+- Delivered: a module-level `TTileCache` caches whole **full-resolution** tiles (keyed by
+  an FNV-1a hash of range/display-bins/data/fscale/frequency-gain/analysis-identity; zoom is
+  applied afterwards from the cached full-res tile) in front of the Audacity-derived
+  row-reuse `TViewportCache` (the two coexist). Budget set per analysis via the optional
+  `open-analysis` field `tileCacheBudgetBytes` (default 8 MiB); reset on open/close. Each
+  `get-tile` echoes `tileCacheHit` + `tileCacheBytes`/`tileCacheCount`/`tileCacheEvictions`.
+- Verified (contract suite, 1024-byte budget): repeat request -> `tileCacheHit:true`; churn
+  forces evictions with bytes <= budget; an evicted tile is recomputed bit-identically
+  (max diff 0).
 
 ### W1 — worker `export-matrix` command
 - Actions: add an `export-matrix` command that writes `<base>.bin` + `<base>.json`

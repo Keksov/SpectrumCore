@@ -91,6 +91,16 @@ requested span in `frameCount` (full-resolution frames), the actual emitted coun
 the legacy full-resolution response. Example: `{"cmd":"get-tile","analysisId":"a1",
 "timeStartSec":0.40,"timeEndSec":0.55,"zoom":2,"viewBinCount":16}`.
 
+Budgeted tile cache (W3): computed full-resolution tiles are cached in a budgeted LRU in
+front of the row-reuse cache, so repeated/zoom-varying requests over a range avoid the
+per-frame interpolation and total tile memory stays bounded for long-file browsing. The
+budget (bytes) is set per analysis via the optional `open-analysis` field
+`tileCacheBudgetBytes` (default 8 MiB). Each `get-tile` response echoes `tileCacheHit`
+(bool) and the cache state `tileCacheBytes` / `tileCacheCount` / `tileCacheEvictions`. The
+cache is keyed by the full-resolution signature (range, display bins, data/fscale,
+frequency gain, analysis identity) — zoom is applied from the cached full-res tile — so an
+evicted tile is recomputed bit-identically on the next request. All additive.
+
 ### `aux-transform`
 
 Request:

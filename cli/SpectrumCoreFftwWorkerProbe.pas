@@ -19,6 +19,7 @@ uses
   SpectrumCoreFftw3f,
   SpectrumCoreViewportCache,
   SpectrumCoreOverview,
+  SpectrumCoreTileCache,
   SpectrumCoreBackendCaps,
   SpectrumCoreAvtxBridge,
   SpectrumCoreFftwBackend,
@@ -34,6 +35,11 @@ var
   TileCacheAnalysisToken: Integer = 0;
   TileCacheRangeStartHz: Double = 0.0;
   TileCacheRangeStopHz: Double = 0.0;
+  { W3: budgeted LRU cache of whole computed (full-resolution) tiles, in front of the
+    Audacity-derived row-reuse TileCache. Bounds worker tile memory for long-file /
+    time-slider browsing regardless of how many distinct ranges are visited. }
+  TileResultCache: TTileCache = nil;
+  TileResultBudgetBytes: Int64 = 8 * 1024 * 1024;  { 8 MiB; overridable per open-analysis }
 
 type
   TMdctPreviewItem = record
@@ -53,6 +59,9 @@ begin
   InitViewportCache(TileCache);
   TileCacheRangeStartHz := 0.0;
   TileCacheRangeStopHz := 0.0;
+  FreeAndNil(TileResultCache);
+  if TileResultBudgetBytes < 1 then TileResultBudgetBytes := 1;
+  TileResultCache := TTileCache.Create(TileResultBudgetBytes);
 end;
 
 procedure ResetAuxKernelState;
@@ -476,6 +485,41 @@ begin
   Flush(Output);
 end;
 
+{ FNV-1a 64-bit over the request signature that determines the full-resolution tile
+  values (zoom-independent: zoom is applied afterwards from the cached full-res tile). }
+{$push}{$Q-}{$R-}
+function ComputeTileCacheKey(AAnalysis: TFftwAnalysis;
+  AFrameStart, AFrameCount, ADisplayBinCount: Integer;
+  ARangeStartHz, ARangeStopHz: Double): Int64;
+var
+  H: QWord;
+
+  procedure MixBytes(AValue: QWord);
+  var
+    k: Integer;
+  begin
+    for k := 0 to 7 do
+    begin
+      H := (H xor (AValue and $FF)) * QWord(1099511628211);
+      AValue := AValue shr 8;
+    end;
+  end;
+
+begin
+  H := QWord(14695981039346656037);
+  MixBytes(QWord(AFrameStart));
+  MixBytes(QWord(AFrameCount));
+  MixBytes(QWord(ADisplayBinCount));
+  MixBytes(PQWord(@ARangeStartHz)^);
+  MixBytes(PQWord(@ARangeStopHz)^);
+  MixBytes(QWord(Ord(AAnalysis.Config.DataMode)));
+  MixBytes(QWord(Ord(AAnalysis.Config.FrequencyScale)));
+  MixBytes(QWord(Round(AAnalysis.Config.FrequencyGain * 1000000)));
+  MixBytes(QWord(TileCacheAnalysisToken));
+  Result := Int64(H);
+end;
+{$pop}
+
 procedure WriteTileResponse(AAnalysis: TFftwAnalysis;
   AFrameStart, AFrameCount, ABinStart, ABinCount, ADisplayBinCount: Integer;
   AUseConfiguredRange: Boolean; AZoom: Integer);
@@ -496,6 +540,9 @@ var
   EmitFrames: Integer;
   Factor: Integer;
   SrcFrame: Integer;
+  CacheKey: Int64;
+  CachedVals: TTileFloatArray;
+  CacheHit: Boolean;
 begin
   if AUseConfiguredRange then
   begin
@@ -523,25 +570,44 @@ begin
   BuildTileFrequencyMap(AAnalysis.Config, RangeStartHz, RangeStopHz,
     ADisplayBinCount, BinFrequenciesHz);
 
-  CopyBegin := 0;
-  CopyEnd := 0;
-  OldX0 := 0;
-  Correction := 0.0;
-  if CanReuseTileCache(Signature, AFrameCount, ADisplayBinCount,
-     RangeStartHz, RangeStopHz) then
-    FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
-      Signature, OldX0, Correction, CopyBegin, CopyEnd);
-
+  { W3: whole-tile budgeted cache in front of the row-reuse TileCache. The cached
+    tile is the full-resolution values (zoom-independent); on a hit we skip the
+    expensive per-frame frequency interpolation and just (re)apply the zoom below. }
+  CacheKey := ComputeTileCacheKey(AAnalysis, AFrameStart, AFrameCount,
+    ADisplayBinCount, RangeStartHz, RangeStopHz);
   SetLength(TileValues, AFrameCount * ADisplayBinCount);
-  ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
-    CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+  CacheHit := False;
+  if (TileResultCache <> nil) and
+     TileResultCache.TryGet(CacheKey, CachedVals) and
+     (Length(CachedVals) = AFrameCount * ADisplayBinCount) then
+  begin
+    if Length(TileValues) > 0 then
+      Move(CachedVals[0], TileValues[0], Length(TileValues) * SizeOf(Single));
+    CacheHit := True;
+  end
+  else
+  begin
+    CopyBegin := 0;
+    CopyEnd := 0;
+    OldX0 := 0;
+    Correction := 0.0;
+    if CanReuseTileCache(Signature, AFrameCount, ADisplayBinCount,
+       RangeStartHz, RangeStopHz) then
+      FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
+        Signature, OldX0, Correction, CopyBegin, CopyEnd);
 
-  ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
-  FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
-  if Length(TileValues) > 0 then
-    Move(TileValues[0], TileCache.Values[0], Length(TileValues) * SizeOf(Single));
-  TileCacheRangeStartHz := RangeStartHz;
-  TileCacheRangeStopHz := RangeStopHz;
+    ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
+      CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+
+    ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
+    FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
+    if Length(TileValues) > 0 then
+      Move(TileValues[0], TileCache.Values[0], Length(TileValues) * SizeOf(Single));
+    TileCacheRangeStartHz := RangeStartHz;
+    TileCacheRangeStopHz := RangeStopHz;
+    if TileResultCache <> nil then
+      TileResultCache.Put(CacheKey, TileValues);
+  end;
 
   { Zoom>0: emit the max-pooled tier `zoom` (downsampled in time by 2^zoom) using
     the tested overview pyramid built over this tile's full-resolution values.
@@ -567,6 +633,13 @@ begin
     Write(',"frameCount":', AFrameCount);
     Write(',"zoom":', AZoom);
     Write(',"emittedFrameCount":', EmitFrames);
+    Write(',"tileCacheHit":', LowerCase(BoolToStr(CacheHit, True)));
+    if TileResultCache <> nil then
+    begin
+      Write(',"tileCacheBytes":', TileResultCache.TotalBytes);
+      Write(',"tileCacheCount":', TileResultCache.Count);
+      Write(',"tileCacheEvictions":', TileResultCache.Evictions);
+    end;
     Write(',"binStart":', ABinStart);
     Write(',"binCount":', ADisplayBinCount);
     Write(',"sourceBinCount":', ABinCount);
@@ -969,6 +1042,8 @@ begin
       Current.Free;
     Current := NewAnalysis;
     NewAnalysis := nil;
+    if JsonHas(AObj, 'tileCacheBudgetBytes') then
+      TileResultBudgetBytes := JsonInteger(AObj, 'tileCacheBudgetBytes', TileResultBudgetBytes);
     Inc(TileCacheAnalysisToken);
     ResetTileCacheState;
     WriteOpenAnalysisResponse(Current);
