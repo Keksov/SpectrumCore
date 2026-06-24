@@ -91,7 +91,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
   (reproducible re-run); confirm `-Suite all` still green (no behaviour change yet).
 
 **Phase 1 — Frequency scales mel/bark/erb/period**
-- [ ] **B1.1 — NumberScale Pascal port + closed-form unit.** `SpectrumCoreNumberScale.pas`
+- [x] **B1.1 — NumberScale Pascal port + closed-form unit.** `SpectrumCoreNumberScale.pas`
   (8 conversions + position↔value, ported verbatim from `NumberScale.h`); unit tests on
   endpoints, monotonicity, hz→scale→hz round-trip.
 - [ ] **B1.2 — Integrate into the frequency map + goldens.** Extend

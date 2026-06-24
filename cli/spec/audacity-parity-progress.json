@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-24T21:44:05Z",
+  "updatedAt": "2026-06-24T21:48:41Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -54,14 +54,18 @@
       "id": "B1.1",
       "phase": 1,
       "title": "NumberScale Pascal port + closed-form unit tests",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B0.2"],
       "artifacts": ["cli/core/SpectrumCoreNumberScale.pas", "cli/tests/SpectrumCoreCliTests.pas"],
       "verify": "unit suite green: mel(1000)/bark/erb/period endpoints, monotonicity, hz->scale->hz round-trip within tolerance (ported verbatim from AU3 NumberScale.h formulas)",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-24T21:45:00Z",
+      "finishedAt": "2026-06-24T21:48:41Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "SpectrumCoreNumberScale.pas ports the 8 conversions (hz<->mel/bark/erb/period) + HzToScale/ScaleToHz + MakeNumberScale/PositionToValue/ValueToPosition verbatim from au3-reference/NumberScale.h (lin/log included for uniformity). No FFT dependency.",
+        "17 closed-form unit asserts added: mel(1000)~=1000, bark(1000)~=8.53 (Traunmueller), round-trips (mel/bark/erb/period) within 1e-2..1e-9, monotonicity, and position<->value (log mid -> 1000 geom-mean, linear mid -> 5050).",
+        "run-parity-tests.ps1 -Suite unit -> 109/109 (was 92) + streamed 7/7; exit 0."
+      ]
     },
     {
       "id": "B1.2",
@@ -170,6 +174,7 @@
   ],
   "log": [
     { "ts": "2026-06-25T00:00:00Z", "step": "B0.1", "event": "done", "note": "Plan + ledger created. Investigation: AU3 spectrogram parity needs NumberScale.h (mel/bark/erb/period, pure math), lib-fft/Spectrum.cpp EAC (autocorrelation), zero-padding (SpectrogramSettings). Decision DA1: keep a single FFT (FFTW) -- port the EAC algorithm + scale formulas onto FFTW rather than linking AU3's FFT; borrow reproducibly via an extraction script (provenance + SHA-256). Prerequisite for the UI plan (Plan B)." },
-    { "ts": "2026-06-24T21:44:05Z", "step": "B0.2", "event": "done", "note": "extract-au3-reference.ps1 + cli/spec/au3-reference/ (5 AU3 files + SHA-256 MANIFEST + README), reproducible (manifest byte-identical on re-run). No compute change: -Suite all green (golden 42/42, contract 18/18). Phase 0 complete." }
+    { "ts": "2026-06-24T21:44:05Z", "step": "B0.2", "event": "done", "note": "extract-au3-reference.ps1 + cli/spec/au3-reference/ (5 AU3 files + SHA-256 MANIFEST + README), reproducible (manifest byte-identical on re-run). No compute change: -Suite all green (golden 42/42, contract 18/18). Phase 0 complete." },
+    { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." }
   ]
 }

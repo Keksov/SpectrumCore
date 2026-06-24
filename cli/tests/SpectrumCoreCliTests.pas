@@ -21,7 +21,8 @@ uses
   SpectrumCoreMatrixWriter,
   SpectrumCoreRaster,
   SpectrumCoreOverview,
-  SpectrumCoreTileCache;
+  SpectrumCoreTileCache,
+  SpectrumCoreNumberScale;
 
 var
   Failures: Integer = 0;
@@ -114,6 +115,7 @@ var
   TReq, TKey, TI: Integer;
   TOk: Boolean;
   TMax: Int64;
+  NS: TNumberScale;
 begin
   WriteLn('SpectrumCore CLI unit tests');
 
@@ -369,6 +371,36 @@ begin
   finally
     TileC.Free;
   end;
+
+  { B1.1 NumberScale (mel/bark/erb/period) -- closed-form, ported from AU3
+    NumberScale.h (cli/spec/au3-reference). Verify anchor values, monotonicity,
+    Hz->scale->Hz round-trips, and the position<->value mapping. }
+  CheckNear(1000.0, HzToMel(1000.0), 0.5, 'mel(1000 Hz) ~= 1000 (1127 constant)');
+  CheckNear(440.0, MelToHz(HzToMel(440.0)), 1e-3, 'mel round-trip 440 Hz');
+  Check(HzToMel(2000.0) > HzToMel(1000.0), 'mel monotone increasing');
+  CheckNear(8.527, HzToBark(1000.0), 0.05, 'bark(1000 Hz) ~= 8.5 (Traunmueller)');
+  CheckNear(1000.0, BarkToHz(HzToBark(1000.0)), 1e-2, 'bark round-trip 1000 Hz');
+  Check(HzToBark(4000.0) > HzToBark(1000.0), 'bark monotone increasing');
+  CheckNear(440.0, ErbToHz(HzToErb(440.0)), 1e-2, 'erb round-trip 440 Hz');
+  Check(HzToErb(2000.0) > HzToErb(1000.0), 'erb monotone increasing');
+  CheckNear(-1.0 / 440.0, HzToPeriod(440.0), 1e-9, 'period(440 Hz) = -1/440');
+  CheckNear(440.0, PeriodToHz(HzToPeriod(440.0)), 1e-6, 'period round-trip 440 Hz');
+  Check(HzToPeriod(2000.0) > HzToPeriod(1000.0), 'period monotone increasing in Hz');
+
+  { position <-> value over [100, 10000] Hz }
+  NS := MakeNumberScale(nskMel, 100.0, 10000.0);
+  CheckNear(100.0, NumberScalePositionToValue(NS, 0.0), 1e-3, 'mel scale pos 0 -> 100 Hz');
+  CheckNear(10000.0, NumberScalePositionToValue(NS, 1.0), 1e-2, 'mel scale pos 1 -> 10000 Hz');
+  CheckNear(0.5, NumberScaleValueToPosition(NS, NumberScalePositionToValue(NS, 0.5)), 1e-9,
+    'mel scale value<->position round-trip at 0.5');
+  NS := MakeNumberScale(nskLogarithmic, 100.0, 10000.0);
+  CheckNear(1000.0, NumberScalePositionToValue(NS, 0.5), 1e-6, 'log scale mid -> 1000 Hz (geom mean)');
+  NS := MakeNumberScale(nskLinear, 100.0, 10000.0);
+  CheckNear(5050.0, NumberScalePositionToValue(NS, 0.5), 1e-6, 'linear scale mid -> 5050 Hz');
+  NS := MakeNumberScale(nskBark, 100.0, 8000.0);
+  Check((NumberScalePositionToValue(NS, 0.25) > 100.0)
+    and (NumberScalePositionToValue(NS, 0.25) < NumberScalePositionToValue(NS, 0.75)),
+    'bark scale position is monotone in Hz');
 
   WriteLn('');
   WriteLn(Format('unit tests: %d/%d passed', [Total - Failures, Total]));
