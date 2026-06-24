@@ -100,7 +100,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
   `contract` green (additive).
 
 **Phase 2 — Pitch (EAC)**
-- [ ] **B2.1 — EAC core on FFTW + synthetic unit.** `SpectrumCorePitchEac.pas` (algorithm
+- [x] **B2.1 — EAC core on FFTW + synthetic unit.** `SpectrumCorePitchEac.pas` (algorithm
   from `Spectrum.cpp` on FFTW); synthetic: sine440 → period peak ≈ 1/440; multitone →
   fundamental.
 - [ ] **B2.2 — data=pitch end-to-end + goldens + structural.** New `DataMode admPitchEAC`

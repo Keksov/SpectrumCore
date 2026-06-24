@@ -14,7 +14,8 @@ uses
   SysUtils, Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreFftwAnalysis,
-  SpectrumCoreStreamingStft;
+  SpectrumCoreStreamingStft,
+  SpectrumCorePitchEac;
 
 var
   Failures: Integer = 0;
@@ -32,6 +33,47 @@ begin
   end;
 end;
 
+{ EAC peak: build a windowSize frame from the given tones, run the EAC core, and
+  return the mapped frequency of the dominant peak within a sane pitch band. Index
+  j maps to lag L = half-1-j, frequency = sampleRate / L. }
+function EacPeakFreqHz(const AFreqs: array of Double; AWindowSize: Integer;
+  ASampleRate: Double): Double;
+var
+  Eac: TPitchEac;
+  Sig, OutV: array of Single;
+  i, t, half, L, bestJ: Integer;
+  s, bestV, f: Double;
+begin
+  SetLength(Sig, AWindowSize);
+  for i := 0 to AWindowSize - 1 do
+  begin
+    s := 0.0;
+    for t := 0 to High(AFreqs) do
+      s := s + Sin(2 * Pi * AFreqs[t] * i / ASampleRate);
+    Sig[i] := s / (High(AFreqs) + 1);
+  end;
+
+  Eac := TPitchEac.Create(AWindowSize, awfHann);
+  try
+    half := Eac.HalfBins;
+    SetLength(OutV, half);
+    Eac.ComputeFrame(@Sig[0], @OutV[0]);
+    bestJ := -1; bestV := -1e30;
+    for i := 0 to half - 1 do
+    begin
+      L := half - 1 - i;
+      if L < 1 then Continue;
+      f := ASampleRate / L;
+      if (f < 50.0) or (f > 5000.0) then Continue;
+      if OutV[i] > bestV then begin bestV := OutV[i]; bestJ := i; end;
+    end;
+    if bestJ < 0 then Exit(0.0);
+    Result := ASampleRate / (half - 1 - bestJ);
+  finally
+    Eac.Free;
+  end;
+end;
+
 var
   Path: string;
   Cfg: TSpectrumAnalysisConfig;
@@ -39,6 +81,7 @@ var
   Stream: TStreamingStft;
   k, b: Integer;
   d, MaxMag, MaxPhase, MaxUph, MaxTime: Double;
+  EacSine, EacMulti: Double;
 begin
   if ParamCount < 1 then
   begin
@@ -105,6 +148,15 @@ begin
     Stream.Free;
     Batch.Free;
   end;
+
+  { B2.1 Pitch (EAC) synthetic ground-truth: a known fundamental must yield a
+    dominant EAC peak whose mapped frequency ~ f0 (period peak). }
+  EacSine := EacPeakFreqHz([440.0], 2048, 44100.0);
+  Check(Abs(EacSine - 440.0) <= 20.0,
+    Format('eac sine 440 Hz -> pitch peak %.1f Hz (~440)', [EacSine]));
+  EacMulti := EacPeakFreqHz([440.0, 880.0, 1760.0], 2048, 44100.0);
+  Check(Abs(EacMulti - 440.0) <= 20.0,
+    Format('eac multitone 440/880/1760 -> fundamental %.1f Hz (~440)', [EacMulti]));
 
   WriteLn('');
   WriteLn(Format('streaming tests: %d/%d passed', [Total - Failures, Total]));

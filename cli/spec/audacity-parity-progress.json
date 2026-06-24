@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-24T21:54:20Z",
+  "updatedAt": "2026-06-24T22:23:48Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -88,14 +88,18 @@
       "id": "B2.1",
       "phase": 2,
       "title": "Pitch (EAC) core on FFTW + synthetic unit tests",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B0.2"],
       "artifacts": ["cli/core/SpectrumCorePitchEac.pas", "cli/tests/SpectrumCoreStreamTests.pas"],
       "verify": "EAC algorithm ported from AU3 Spectrum.cpp (cube-root power -> 2nd real FFT via FFTW -> Tolonen-Karjalainen peak-pruning); synthetic test: sine440 -> EAC peak at period ~ 1/440; multitone -> fundamental",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-24T22:00:00Z",
+      "finishedAt": "2026-06-24T22:23:48Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "TPitchEac (SpectrumCorePitchEac.pas) ports AU3 Spectrum.cpp ComputeSpectrum(autocorrelation): window -> rFFT (FFTW) -> |X|^2 -> cube root (symmetric, length N) -> rFFT -> real part -> Tolonen-Karjalainen peak-pruning -> reverse + scale by windowSize/4. Single FFT (FFTW), one r2c plan reused for both transforms (DA1). One window per column (AU3 calls ComputeSpectrum(buf, windowSize, windowSize)).",
+        "Synthetic ground-truth (FFTW-linked stream tests): sine 440 Hz -> EAC dominant peak maps to 441.0 Hz (lag 100, sr/100); multitone 440/880/1760 -> fundamental 441.0 Hz. Index j maps to lag L=half-1-j, freq=sampleRate/L.",
+        "run-parity-tests.ps1 -Suite unit -> 3/3 (config 109/109 + stream 9/9 incl. 2 EAC)."
+      ]
     },
     {
       "id": "B2.2",
@@ -180,6 +184,7 @@
     { "ts": "2026-06-25T00:00:00Z", "step": "B0.1", "event": "done", "note": "Plan + ledger created. Investigation: AU3 spectrogram parity needs NumberScale.h (mel/bark/erb/period, pure math), lib-fft/Spectrum.cpp EAC (autocorrelation), zero-padding (SpectrogramSettings). Decision DA1: keep a single FFT (FFTW) -- port the EAC algorithm + scale formulas onto FFTW rather than linking AU3's FFT; borrow reproducibly via an extraction script (provenance + SHA-256). Prerequisite for the UI plan (Plan B)." },
     { "ts": "2026-06-24T21:44:05Z", "step": "B0.2", "event": "done", "note": "extract-au3-reference.ps1 + cli/spec/au3-reference/ (5 AU3 files + SHA-256 MANIFEST + README), reproducible (manifest byte-identical on re-run). No compute change: -Suite all green (golden 42/42, contract 18/18). Phase 0 complete." },
     { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." },
-    { "ts": "2026-06-24T21:54:20Z", "step": "B1.2", "event": "done", "note": "mel/bark/erb/period wired into ProjectedFrequencyHz via NumberScale (lin/log unchanged); one-shot + worker fscale auto-supported. golden 46/46 (+4 chirp scale cases), contract 20/20 (+ worker fscale=mel check). Phase 1 complete." }
+    { "ts": "2026-06-24T21:54:20Z", "step": "B1.2", "event": "done", "note": "mel/bark/erb/period wired into ProjectedFrequencyHz via NumberScale (lin/log unchanged); one-shot + worker fscale auto-supported. golden 46/46 (+4 chirp scale cases), contract 20/20 (+ worker fscale=mel check). Phase 1 complete." },
+    { "ts": "2026-06-24T22:23:48Z", "step": "B2.1", "event": "done", "note": "TPitchEac: EAC ported from AU3 Spectrum.cpp onto FFTW (single FFT, one r2c plan; cube-root power -> 2nd FFT -> Tolonen-Karjalainen pruning -> reverse/scale). Synthetic: sine440 + multitone -> pitch peak 441.0 Hz. -Suite unit 3/3 (stream 9/9, +2 EAC)." }
   ]
 }
