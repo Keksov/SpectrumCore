@@ -101,6 +101,26 @@ cache is keyed by the full-resolution signature (range, display bins, data/fscal
 frequency gain, analysis identity) — zoom is applied from the cached full-res tile — so an
 evicted tile is recomputed bit-identically on the next request. All additive.
 
+### `export-matrix`
+
+Writes the current analysis as a binary float32 matrix + JSON manifest via the shared
+`SpectrumCoreMatrixWriter` (layout/manifest per [matrix-output-contract.md](matrix-output-contract.md)).
+Combined mode exports a single channel; values are linear magnitude (phase modes carry
+radians), so the blob is byte-identical to the one-shot `--format binary --scale linear`
+for the same fixture/window/hop (verified by sha256 in the contract suite).
+
+Request:
+
+```json
+{"cmd":"export-matrix","analysisId":"a1","out":"C:/tmp/spec_a1"}
+```
+
+Response:
+
+```json
+{"ok":true,"cmd":"export-matrix","analysisId":"a1","blob":"C:/tmp/spec_a1.bin","manifest":"C:/tmp/spec_a1.json","channels":1,"frames":83,"bins":1025,"valueSemantics":"linear","sha256":"cc19f469..."}
+```
+
 ### `aux-transform`
 
 Request:

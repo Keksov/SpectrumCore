@@ -47,10 +47,11 @@ used by both the one-shot CLI and the JSON worker.
 3. **`mode=combined`** = one plane from the selected channel (ffmpeg's combined is a UI
    overlay composed from `separate` planes).
 4. **`saturation`** is color-only (no effect on the numeric matrix).
-5. **Deferred worker integration** (additive, tracked in
-   [worker-integration-plan.md](worker-integration-plan.md)): worker get-tile by
-   time/zoom + pyramid, budgeted cache in the worker, worker export-matrix. The
-   capabilities exist + are tested in the core units and one-shot.
+5. **Worker integration** — done as an additive follow-on
+   ([worker-integration-plan.md](worker-integration-plan.md), 2026-06-24): worker
+   get-tile by time/zoom over the overview pyramid (W2), budgeted whole-tile cache (W3),
+   and export-matrix == one-shot binary by sha256 (W1). Contract additive throughout
+   (18/18).
 6. **ffmpeg-BMP pixel/peak-track cross-parse** left non-blocking (D6); the structural
    suite verifies our canonical output's dominant peak instead.
 

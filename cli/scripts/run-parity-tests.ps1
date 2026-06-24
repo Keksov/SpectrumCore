@@ -416,6 +416,22 @@ function Invoke-ContractSuite {
                 else { Write-Host ("  W3: evicted tile recomputed identically (max diff {0:e2})" -f $maxd) }
             }
 
+            # --- W1 cross-check: worker export-matrix blob == one-shot --format binary --scale linear ---
+            $osBase = Join-Path ([System.IO.Path]::GetTempPath()) ('sc_w1_os_' + [guid]::NewGuid().ToString('N'))
+            $wkBase = Join-Path ([System.IO.Path]::GetTempPath()) ('sc_w1_wk_' + [guid]::NewGuid().ToString('N'))
+            $total++
+            & $osExe --input $abs --window 2048 --hop 512 --scale linear --format binary --out $osBase 2>$null | Out-Null
+            if (-not (Test-Path -LiteralPath "$osBase.json")) { $fail.Add('W1: one-shot binary manifest missing') }
+            else {
+                $osSha = (Get-Content -Raw -LiteralPath "$osBase.json" | ConvertFrom-Json).sha256
+                $ex = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'export-matrix'; analysisId = 'c1'; out = $wkBase })
+                if (($null -eq $ex) -or (-not $ex.ok)) { $fail.Add('W1: export-matrix error') }
+                elseif (-not (Test-Path -LiteralPath "$wkBase.bin")) { $fail.Add('W1: worker blob not written') }
+                elseif ($ex.sha256 -ne $osSha) { $fail.Add("W1: sha256 mismatch worker=$($ex.sha256) one-shot=$osSha") }
+                else { Write-Host ("  W1: export-matrix blob == one-shot binary (sha256 {0}..., {1} frames x {2} bins)" -f $ex.sha256.Substring(0, 12), $ex.frames, $ex.bins) }
+            }
+            foreach ($p in "$osBase.bin", "$osBase.json", "$wkBase.bin", "$wkBase.json") { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 

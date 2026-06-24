@@ -1,6 +1,6 @@
 # Worker Integration Plan (follow-on to showspectrum-cli)
 
-Status: **in progress** — W2, W3 done (2026-06-24); W1 remaining
+Status: **complete** — W2, W3, W1 all done (2026-06-24)
 Created: 2026-06-23
 Parent plan: [showspectrum-cli-plan.md](showspectrum-cli-plan.md)
 Authoritative parent ledger: [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
@@ -64,14 +64,16 @@ Recorded in the parent ledger `log[]`:
   forces evictions with bytes <= budget; an evicted tile is recomputed bit-identically
   (max diff 0).
 
-### W1 — worker `export-matrix` command
-- Actions: add an `export-matrix` command that writes `<base>.bin` + `<base>.json`
-  for the current analysis via `SpectrumCoreMatrixWriter`, returning
-  `{ok, blob, manifest, sha256, channels, frames, bins}`. (The probe is single-channel
-  today → `channels:1`; per-channel `separate` planes need per-channel analyses, or
-  keep multi-channel export to the one-shot.)
-- Verify: the worker blob equals the one-shot `--format binary` blob for the same
-  config (sha256 match); `contract` suite green.
+### W1 — worker `export-matrix` command — DONE 2026-06-24
+- Delivered: `export-matrix` writes `<out>.bin` + `<out>.json` for the current analysis via
+  `SpectrumCoreMatrixWriter` (combined -> `channels:1`; linear magnitude / phase radians,
+  display-bin map resolved exactly like the one-shot binary path), returning
+  `{ok, blob, manifest, channels, frames, bins, valueSemantics, sha256}`.
+- Verified (contract suite): the worker blob sha256 equals the one-shot
+  `--format binary --scale linear` blob for the same fixture/window/hop (83 x 1025,
+  sha256 match) -- byte-identical because both share `TFftwAnalysis` + the matrix writer.
+- Note: per-channel `separate` planes still go through the one-shot (the probe analysis is
+  single-channel); revisit if the UI needs multi-channel export through the worker.
 
 ## Acceptance
 

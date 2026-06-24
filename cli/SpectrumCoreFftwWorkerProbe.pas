@@ -20,6 +20,8 @@ uses
   SpectrumCoreViewportCache,
   SpectrumCoreOverview,
   SpectrumCoreTileCache,
+  SpectrumCoreMatrixWriter,
+  SpectrumCoreSha256,
   SpectrumCoreBackendCaps,
   SpectrumCoreAvtxBridge,
   SpectrumCoreFftwBackend,
@@ -1319,6 +1321,80 @@ begin
     UseConfiguredRange, Zoom);
 end;
 
+{ W1: export the current analysis as a binary float32 matrix + JSON manifest via the
+  shared SpectrumCoreMatrixWriter -- the same blob the one-shot CLI writes with
+  --format binary --scale linear (combined -> single channel), so the worker and
+  one-shot exports are byte-identical (sha256 match). }
+procedure HandleExportMatrix(AObj: TJSONObject);
+var
+  AnalysisId, OutBase, ValueSem, Sha: string;
+  BinStart, BinCount, FrameIdx, BinIdx: Integer;
+  RangeStartHz, RangeStopHz: Double;
+  BinFreqs: array of Double;
+  FrameTimes: array of Double;
+  MatBuf: array of Single;
+  Cfg: TSpectrumAnalysisConfig;
+  ByteLen: Int64;
+begin
+  AnalysisId := JsonString(AObj, 'analysisId', '');
+  EnsureCurrent(AnalysisId, 'export-matrix');
+  OutBase := JsonString(AObj, 'out', '');
+  if OutBase = '' then
+    raise Exception.Create('export-matrix requires "out" (output base path)');
+  Cfg := Current.Config;
+
+  { Resolve the display frequency map exactly like the one-shot binary path. }
+  BinStart := 0;
+  BinCount := Current.SpectrumSize;
+  ApplyConfiguredFrequencyBounds(Cfg, Current.SampleRate, Current.SpectrumSize,
+    Current.WindowSize, BinStart, BinCount);
+  RangeStartHz := EffectiveStartFrequencyHz(Cfg);
+  RangeStopHz := EffectiveStopFrequencyHz(Cfg, Current.SampleRate);
+  SetLength(BinFreqs, BinCount);
+  for BinIdx := 0 to BinCount - 1 do
+    BinFreqs[BinIdx] := ProjectedFrequencyHz(Cfg, RangeStartHz, RangeStopHz, BinIdx, BinCount);
+
+  SetLength(FrameTimes, Current.FrameCount);
+  for FrameIdx := 0 to Current.FrameCount - 1 do
+    FrameTimes[FrameIdx] := Current.FrameTime(FrameIdx);
+
+  { Linear magnitude (phase modes carry radians) -- matches one-shot --scale linear. }
+  SetLength(MatBuf, Int64(Current.FrameCount) * BinCount);
+  for FrameIdx := 0 to Current.FrameCount - 1 do
+    for BinIdx := 0 to BinCount - 1 do
+      MatBuf[Int64(FrameIdx) * BinCount + BinIdx] :=
+        Current.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx]);
+
+  if Cfg.DataMode = admPhase then
+    ValueSem := 'phase-radians'
+  else if Cfg.DataMode = admUnwrappedPhase then
+    ValueSem := 'unwrapped-phase-radians'
+  else
+    ValueSem := 'linear';
+
+  WriteSpectrumMatrix(OutBase, 1, Current.FrameCount, BinCount, @MatBuf[0],
+    Cfg, Current.SampleRate, BinFreqs, FrameTimes, ValueSem, Current.InputPath);
+
+  ByteLen := Int64(Length(MatBuf)) * SizeOf(Single);
+  if ByteLen > 0 then
+    Sha := Sha256Hex(MatBuf[0], ByteLen)
+  else
+    Sha := '';
+
+  Write('{"ok":true,"cmd":"export-matrix"');
+  Write(',"analysisId":"', EscapeJson(Current.AnalysisId), '"');
+  Write(',"blob":"', EscapeJson(OutBase + '.bin'), '"');
+  Write(',"manifest":"', EscapeJson(OutBase + '.json'), '"');
+  Write(',"channels":1');
+  Write(',"frames":', Current.FrameCount);
+  Write(',"bins":', BinCount);
+  Write(',"valueSemantics":"', EscapeJson(ValueSem), '"');
+  Write(',"sha256":"', Sha, '"');
+  Write('}');
+  WriteLn;
+  Flush(Output);
+end;
+
 procedure HandleCloseAnalysis(AObj: TJSONObject);
 var
   AnalysisId: string;
@@ -1388,6 +1464,8 @@ begin
       HandleMdctEditPreviewRange(Obj)
     else if Cmd = 'get-tile' then
       HandleGetTile(Obj)
+    else if Cmd = 'export-matrix' then
+      HandleExportMatrix(Obj)
     else if Cmd = 'close-analysis' then
       HandleCloseAnalysis(Obj)
     else if Cmd = 'ping' then
