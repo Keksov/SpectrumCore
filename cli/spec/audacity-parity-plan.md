@@ -103,7 +103,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
 - [x] **B2.1 — EAC core on FFTW + synthetic unit.** `SpectrumCorePitchEac.pas` (algorithm
   from `Spectrum.cpp` on FFTW); synthetic: sine440 → period peak ≈ 1/440; multitone →
   fundamental.
-- [ ] **B2.2 — data=pitch end-to-end + goldens + structural.** New `DataMode admPitchEAC`
+- [x] **B2.2 — data=pitch end-to-end + goldens + structural.** New `DataMode admPitchEAC`
   (+ names/parse), `--data pitch` in one-shot and worker; goldens; `contract` green
   (additive); structural vs Audacity pitch captures non-blocking.
 

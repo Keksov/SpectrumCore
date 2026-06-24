@@ -38,7 +38,8 @@ type
     admMagnitude,
     admReassignment,
     admPhase,
-    admUnwrappedPhase
+    admUnwrappedPhase,
+    admPitchEAC
   );
 
   TAnalysisFrequencyScale = (
@@ -206,6 +207,8 @@ begin
       Result := 'phase';
     admUnwrappedPhase:
       Result := 'uphase';
+    admPitchEAC:
+      Result := 'pitch';
   else
     Result := 'magnitude';
   end;
@@ -274,6 +277,8 @@ begin
     Exit(admPhase);
   if (LowerValue = 'uphase') or (LowerValue = 'unwrapped-phase') then
     Exit(admUnwrappedPhase);
+  if (LowerValue = 'pitch') or (LowerValue = 'eac') or (LowerValue = 'pitcheac') then
+    Exit(admPitchEAC);
   raise Exception.CreateFmt('unsupported data mode: %s', [AValue]);
 end;
 

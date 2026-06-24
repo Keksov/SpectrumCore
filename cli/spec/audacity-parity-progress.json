@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-24T22:23:48Z",
+  "updatedAt": "2026-06-24T22:30:59Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -105,14 +105,19 @@
       "id": "B2.2",
       "phase": 2,
       "title": "data=pitch (EAC) in one-shot + worker + goldens + structural",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B2.1"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/golden"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/SpectrumCore.pas", "cli/scripts/run-parity-tests.ps1", "cli/spec/parity-matrix.json", "cli/tests/golden"],
       "verify": "new DataMode admPitchEAC wired end-to-end (--data pitch); golden suite green; contract suite green (additive); structural vs Audacity pitch captures non-blocking",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-24T22:24:00Z",
+      "finishedAt": "2026-06-24T22:30:59Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "DataMode admPitchEAC added (+ name 'pitch' / parse pitch|eac). TFftwAnalysis computes an FEacData store via TPitchEac in a constructor pass over the still-loaded samples (one EAC spectrum per frame, half=windowSize/2 values on the canonical bin axis); DataValueAt + InterpolatedDataValueAtFrequency route admPitchEAC to it; destructor frees it. Both one-shot (--data pitch) and worker (open-analysis data=pitch) parse via ParseAnalysisDataMode, so the path is end-to-end with no extra wiring.",
+        "Existing goldens unaffected by the enum/store additions (-Suite golden 46/46 with the 2 pitch cases SKIP). After -UpdateGolden: golden = 48/48 (added m-sine440-pitch, m-melodic-pitch; --data pitch --scale linear, window 1024).",
+        "Worker end-to-end: contract 22/22 incl. 'B2.2: worker data=pitch EAC tile has a dominant peak (max 0.149 >> mean 0.010)'.",
+        "DEVIATION (DA4, non-blocking): structural parity vs Audacity Pitch(EAC) captures deferred (no captures generated); correctness is gated by the B2.1 synthetic ground-truth (known f0 -> period peak) + golden regression. Phase 2 complete."
+      ]
     },
     {
       "id": "B3.1",
@@ -185,6 +190,7 @@
     { "ts": "2026-06-24T21:44:05Z", "step": "B0.2", "event": "done", "note": "extract-au3-reference.ps1 + cli/spec/au3-reference/ (5 AU3 files + SHA-256 MANIFEST + README), reproducible (manifest byte-identical on re-run). No compute change: -Suite all green (golden 42/42, contract 18/18). Phase 0 complete." },
     { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." },
     { "ts": "2026-06-24T21:54:20Z", "step": "B1.2", "event": "done", "note": "mel/bark/erb/period wired into ProjectedFrequencyHz via NumberScale (lin/log unchanged); one-shot + worker fscale auto-supported. golden 46/46 (+4 chirp scale cases), contract 20/20 (+ worker fscale=mel check). Phase 1 complete." },
-    { "ts": "2026-06-24T22:23:48Z", "step": "B2.1", "event": "done", "note": "TPitchEac: EAC ported from AU3 Spectrum.cpp onto FFTW (single FFT, one r2c plan; cube-root power -> 2nd FFT -> Tolonen-Karjalainen pruning -> reverse/scale). Synthetic: sine440 + multitone -> pitch peak 441.0 Hz. -Suite unit 3/3 (stream 9/9, +2 EAC)." }
+    { "ts": "2026-06-24T22:23:48Z", "step": "B2.1", "event": "done", "note": "TPitchEac: EAC ported from AU3 Spectrum.cpp onto FFTW (single FFT, one r2c plan; cube-root power -> 2nd FFT -> Tolonen-Karjalainen pruning -> reverse/scale). Synthetic: sine440 + multitone -> pitch peak 441.0 Hz. -Suite unit 3/3 (stream 9/9, +2 EAC)." },
+    { "ts": "2026-06-24T22:30:59Z", "step": "B2.2", "event": "done", "note": "admPitchEAC end-to-end: FEacData store in TFftwAnalysis (TPitchEac per frame); one-shot --data pitch + worker data=pitch auto via ParseAnalysisDataMode. golden 48/48 (+2 pitch), contract 22/22 (+ worker pitch dominant-peak). Structural vs Audacity non-blocking. Phase 2 complete." }
   ]
 }

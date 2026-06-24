@@ -76,6 +76,7 @@ type
     FReassignedMagnitudeData: PSingle;
     FPhaseData: PSingle;
     FUnwrappedPhaseData: PSingle;
+    FEacData: PSingle;
     FFrameTimes: array of Single;
     function ClampInt(AValue, AMin, AMax: Integer): Integer; inline;
     function FrameIndexFromTime(ATimeSec: Single): Integer;
@@ -102,6 +103,7 @@ type
     function ReassignedMagnitudeAt(AFrameIndex, ABinIndex: Integer): Single;
     function PhaseAt(AFrameIndex, ABinIndex: Integer): Single;
     function UnwrappedPhaseAt(AFrameIndex, ABinIndex: Integer): Single;
+    function PitchEacAt(AFrameIndex, ABinIndex: Integer): Single;
     function InterpolatedDataValueAtFrequency(AFrameIndex: Integer; AFrequencyHz: Single): Single;
     function InterpolatedMagnitudeAtFrequency(AFrameIndex: Integer; AFrequencyHz: Single): Single;
     function PointQuery(ATimeSec, AFrequencyHz: Single): TFftwPointQuery;
@@ -126,7 +128,8 @@ implementation
 uses
   Math,
   SpectrumCoreWavReader,
-  SpectrumCoreFftw3f;
+  SpectrumCoreFftw3f,
+  SpectrumCorePitchEac;
 
 function TFftwAnalysis.ClampInt(AValue, AMin, AMax: Integer): Integer;
 begin
@@ -327,6 +330,8 @@ var
   TimeBins: array of TFftwfComplex;
   ReassignmentMode: Boolean;
   Epsilon: Double;
+  Eac: TPitchEac;
+  EacDest: PSingle;
 begin
   inherited Create;
 
@@ -346,6 +351,7 @@ begin
   FReassignedMagnitudeData := nil;
   FPhaseData := nil;
   FUnwrappedPhaseData := nil;
+  FEacData := nil;
 
   Samples := nil;
   InMem := nil;
@@ -501,6 +507,25 @@ begin
 
     if ReassignmentMode then
       FinalizeReassignedMagnitudes;
+
+    { Pitch (EAC): a separate pass over the (still-loaded) samples; one EAC spectrum
+      per frame, half = windowSize/2 values, stored on the canonical bin axis. }
+    if FConfig.DataMode = admPitchEAC then
+    begin
+      FEacData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+      Eac := TPitchEac.Create(FWindowSize, FConfig.WindowFunc);
+      try
+        for FrameIdx := 0 to FFrameCount - 1 do
+        begin
+          FrameOffset := Int64(FrameIdx) * FHopSize;
+          EacDest := FEacData + Int64(FrameIdx) * FSpectrumSize;
+          Eac.ComputeFrame(Samples + FrameOffset, EacDest);
+          EacDest[FSpectrumSize - 1] := 0.0;  { Nyquist bin (half) not produced by EAC }
+        end;
+      finally
+        Eac.Free;
+      end;
+    end;
   finally
     if Plan <> nil then
       fftwf_destroy_plan(Plan);
@@ -524,10 +549,13 @@ begin
     FreeMem(FPhaseData);
   if FMagnitudeData <> nil then
     FreeMem(FMagnitudeData);
+  if FEacData <> nil then
+    FreeMem(FEacData);
   FReassignedMagnitudeData := nil;
   FUnwrappedPhaseData := nil;
   FPhaseData := nil;
   FMagnitudeData := nil;
+  FEacData := nil;
   SetLength(FFrameTimes, 0);
   inherited Destroy;
 end;
@@ -576,6 +604,8 @@ begin
       Result := PhaseAt(AFrameIndex, ABinIndex);
     admUnwrappedPhase:
       Result := UnwrappedPhaseAt(AFrameIndex, ABinIndex);
+    admPitchEAC:
+      Result := PitchEacAt(AFrameIndex, ABinIndex);
   else
     Result := MagnitudeAt(AFrameIndex, ABinIndex);
   end;
@@ -604,6 +634,14 @@ begin
   Result := BufferValueAt(FUnwrappedPhaseData, AFrameIndex, ABinIndex);
 end;
 
+function TFftwAnalysis.PitchEacAt(AFrameIndex, ABinIndex: Integer): Single;
+begin
+  if FEacData = nil then
+    Result := 0.0
+  else
+    Result := BufferValueAt(FEacData, AFrameIndex, ABinIndex);
+end;
+
 function TFftwAnalysis.InterpolatedDataValueAtFrequency(AFrameIndex: Integer;
   AFrequencyHz: Single): Single;
 var
@@ -621,6 +659,12 @@ begin
     admReassignment:
       Exit(InterpolatedBufferValueAtFrequency(FReassignedMagnitudeData, AFrameIndex,
         AFrequencyHz));
+    admPitchEAC:
+      begin
+        if FEacData = nil then
+          Exit(0.0);
+        Exit(InterpolatedBufferValueAtFrequency(FEacData, AFrameIndex, AFrequencyHz));
+      end;
     admUnwrappedPhase:
       Exit(InterpolatedBufferValueAtFrequency(FUnwrappedPhaseData, AFrameIndex,
         AFrequencyHz));

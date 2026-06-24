@@ -450,6 +450,21 @@ function Invoke-ContractSuite {
                 else { Write-Host ("  B1.2: worker fscale=mel binFrequenciesHz monotone; mid {0:n0} Hz < linear mid {1:n0} Hz" -f $mid, $linMid) }
             }
 
+            # --- B2.2 cross-check: worker data=pitch (EAC) flows end-to-end ---
+            $rePitch = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; data = 'pitch' }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $rePitch) 'open-analysis' @('frameCount') $fail
+            $tPitch = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 1; viewBinCount = 64 })
+            $total++
+            if (($null -eq $tPitch) -or (-not $tPitch.ok)) { $fail.Add('B2.2: pitch get-tile error') }
+            else {
+                $pb = @(@($tPitch.frames)[0].bins); $pmax = -1e30; $psum = 0.0
+                foreach ($v in $pb) { $dv = [double]$v; if ($dv -gt $pmax) { $pmax = $dv }; $psum += $dv }
+                $pmean = if ($pb.Count -gt 0) { $psum / $pb.Count } else { 0.0 }
+                if ($pmax -le 0.0) { $fail.Add('B2.2: pitch tile all-zero') }
+                elseif ($pmax -lt (5.0 * $pmean)) { $fail.Add("B2.2: pitch tile no dominant peak (max $pmax, mean $pmean)") }
+                else { Write-Host ("  B2.2: worker data=pitch EAC tile has a dominant peak (max {0:n3} >> mean {1:n3})" -f $pmax, $pmean) }
+            }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 
