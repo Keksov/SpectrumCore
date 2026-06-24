@@ -73,7 +73,7 @@ begin
   WriteLn('                      lanczos, gauss, tukey, dolph, cauchy, parzen, poisson,');
   WriteLn('                      bohman, kaiser  (default: hann)');
   WriteLn('  --data    <d>       Data: magnitude | phase | uphase | reassign  (default: magnitude)');
-  WriteLn('  --fscale  <f>       Frequency axis: lin | log  (default: lin)');
+  WriteLn('  --fscale  <f>       Frequency axis: lin | log | mel | bark | erb | period  (default: lin)');
   WriteLn('  --mode    <m>       Channel mode: combined (one plane from --channel) | separate (all channels)  (default: combined)');
   WriteLn('  --scale   <s>       Magnitude scale: db | linear | lin | sqrt | cbrt | log | 4thrt | 5thrt  (default: db)');
   WriteLn('  --db-floor <f>      dB floor for normalization (default: -120)');

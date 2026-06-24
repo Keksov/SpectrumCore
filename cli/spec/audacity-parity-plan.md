@@ -94,7 +94,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
 - [x] **B1.1 — NumberScale Pascal port + closed-form unit.** `SpectrumCoreNumberScale.pas`
   (8 conversions + position↔value, ported verbatim from `NumberScale.h`); unit tests on
   endpoints, monotonicity, hz→scale→hz round-trip.
-- [ ] **B1.2 — Integrate into the frequency map + goldens.** Extend
+- [x] **B1.2 — Integrate into the frequency map + goldens.** Extend
   `TAnalysisFrequencyScale` (+ names/parse); `ProjectedFrequencyHz` + inverse via
   NumberScale; `--fscale mel|bark|erb|period` in one-shot and worker `get-tile`; goldens;
   `contract` green (additive).

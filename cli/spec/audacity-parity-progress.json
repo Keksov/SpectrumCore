@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-24T21:48:41Z",
+  "updatedAt": "2026-06-24T21:54:20Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -71,14 +71,18 @@
       "id": "B1.2",
       "phase": 1,
       "title": "Integrate mel/bark/erb/period into the frequency map (one-shot + worker) + goldens",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B1.1"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/spec/parity-matrix.json", "cli/tests/golden"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/scripts/run-parity-tests.ps1", "cli/spec/parity-matrix.json", "cli/tests/golden"],
       "verify": "ProjectedFrequencyHz + inverse use NumberScale for mel/bark/erb/period; --fscale mel|bark|erb|period in one-shot and worker get-tile (binFrequenciesHz); golden suite green; contract suite green (additive)",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-24T21:49:00Z",
+      "finishedAt": "2026-06-24T21:54:20Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "TAnalysisFrequencyScale extended (afsMel/afsBark/afsErb/afsPeriod) + names/parse; ProjectedFrequencyHz routes the 4 new scales through SpectrumCoreNumberScale (afsLinear/afsLog branches left byte-identical). Both entry points already parse --fscale / fscale via ParseAnalysisFrequencyScale, so one-shot and worker get them for free.",
+        "Existing goldens unaffected by the config change: -Suite golden was 42/42 with the 4 new cases SKIP (lin/log byte-identical). After -UpdateGolden, golden = 46/46 (added m-chirp-fmel/fbark/ferb/fperiod, chirp 50..8000 Hz, window 1024).",
+        "Worker end-to-end verified: contract 20/20 incl. 'B1.2: worker fscale=mel binFrequenciesHz monotone; mid 2226 Hz < linear mid 5050 Hz' (open-analysis fscale=mel -> get-tile binFrequenciesHz from NumberScale). Phase 1 complete."
+      ]
     },
     {
       "id": "B2.1",
@@ -175,6 +179,7 @@
   "log": [
     { "ts": "2026-06-25T00:00:00Z", "step": "B0.1", "event": "done", "note": "Plan + ledger created. Investigation: AU3 spectrogram parity needs NumberScale.h (mel/bark/erb/period, pure math), lib-fft/Spectrum.cpp EAC (autocorrelation), zero-padding (SpectrogramSettings). Decision DA1: keep a single FFT (FFTW) -- port the EAC algorithm + scale formulas onto FFTW rather than linking AU3's FFT; borrow reproducibly via an extraction script (provenance + SHA-256). Prerequisite for the UI plan (Plan B)." },
     { "ts": "2026-06-24T21:44:05Z", "step": "B0.2", "event": "done", "note": "extract-au3-reference.ps1 + cli/spec/au3-reference/ (5 AU3 files + SHA-256 MANIFEST + README), reproducible (manifest byte-identical on re-run). No compute change: -Suite all green (golden 42/42, contract 18/18). Phase 0 complete." },
-    { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." }
+    { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." },
+    { "ts": "2026-06-24T21:54:20Z", "step": "B1.2", "event": "done", "note": "mel/bark/erb/period wired into ProjectedFrequencyHz via NumberScale (lin/log unchanged); one-shot + worker fscale auto-supported. golden 46/46 (+4 chirp scale cases), contract 20/20 (+ worker fscale=mel check). Phase 1 complete." }
   ]
 }

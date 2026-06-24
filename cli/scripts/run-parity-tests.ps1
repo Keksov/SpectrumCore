@@ -432,6 +432,24 @@ function Invoke-ContractSuite {
             }
             foreach ($p in "$osBase.bin", "$osBase.json", "$wkBase.bin", "$wkBase.json") { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
 
+            # --- B1.2 cross-check: worker honours Audacity fscale=mel (NumberScale map) ---
+            $reMel = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; fscale = 'mel'; startHz = 100; stopHz = 10000 }
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $reMel) 'open-analysis' @('frameCount') $fail
+            $tMel = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 1; viewBinCount = 33 })
+            $total++
+            if (($null -eq $tMel) -or (-not $tMel.ok)) { $fail.Add('B1.2: mel get-tile error') }
+            else {
+                $bf = @($tMel.binFrequenciesHz); $mono = $true
+                for ($i = 1; $i -lt $bf.Count; $i++) { if ([double]$bf[$i] -le [double]$bf[$i - 1]) { $mono = $false; break } }
+                $first = [double]$bf[0]; $last = [double]$bf[$bf.Count - 1]; $mid = [double]$bf[[int](($bf.Count - 1) / 2)]
+                $linMid = ($first + $last) / 2.0
+                if (-not $mono) { $fail.Add('B1.2: mel binFrequenciesHz not monotone') }
+                elseif (($first -lt 95) -or ($first -gt 105)) { $fail.Add("B1.2: mel first bin $first not ~100") }
+                elseif (($last -lt 9950) -or ($last -gt 10000)) { $fail.Add("B1.2: mel last bin $last not ~10000") }
+                elseif ($mid -ge $linMid) { $fail.Add("B1.2: mel mid $mid not below linear mid $linMid") }
+                else { Write-Host ("  B1.2: worker fscale=mel binFrequenciesHz monotone; mid {0:n0} Hz < linear mid {1:n0} Hz" -f $mid, $linMid) }
+            }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 

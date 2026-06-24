@@ -43,7 +43,11 @@ type
 
   TAnalysisFrequencyScale = (
     afsLinear,
-    afsLog
+    afsLog,
+    afsMel,
+    afsBark,
+    afsErb,
+    afsPeriod
   );
 
   { Intensity (magnitude) scale family, mirrors ffmpeg showspectrum `scale`.
@@ -126,6 +130,9 @@ function MagnitudeToConfiguredDisplayNormalized(const AConfig: TSpectrumAnalysis
   ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
 
 implementation
+
+uses
+  SpectrumCoreNumberScale;
 
 const
   DEFAULT_WINDOW_SIZE = 2048;
@@ -211,6 +218,14 @@ begin
       Result := 'lin';
     afsLog:
       Result := 'log';
+    afsMel:
+      Result := 'mel';
+    afsBark:
+      Result := 'bark';
+    afsErb:
+      Result := 'erb';
+    afsPeriod:
+      Result := 'period';
   else
     Result := 'lin';
   end;
@@ -271,6 +286,14 @@ begin
     Exit(afsLinear);
   if LowerValue = 'log' then
     Exit(afsLog);
+  if LowerValue = 'mel' then
+    Exit(afsMel);
+  if LowerValue = 'bark' then
+    Exit(afsBark);
+  if LowerValue = 'erb' then
+    Exit(afsErb);
+  if (LowerValue = 'period') or (LowerValue = 'periodic') then
+    Exit(afsPeriod);
   raise Exception.CreateFmt('unsupported fscale: %s', [AValue]);
 end;
 
@@ -623,6 +646,18 @@ var
   T: Double;
   SafeStartHz: Double;
   SafeStopHz: Double;
+  NS: TNumberScale;
+
+  function Mapped(AKind: TNumberScaleKind): Double;
+  begin
+    { Audacity-parity scales (mel/bark/erb/period), ported from AU3 NumberScale.
+      A 1 Hz floor keeps period/log well-defined; harmless for a display map. }
+    SafeStartHz := Max(ARangeStartHz, 1.0);
+    SafeStopHz := Max(ARangeStopHz, SafeStartHz);
+    NS := MakeNumberScale(AKind, SafeStartHz, SafeStopHz);
+    Result := NumberScalePositionToValue(NS, T);
+  end;
+
 begin
   if ADisplayCount <= 1 then
     Exit(ARangeStartHz);
@@ -637,6 +672,10 @@ begin
         SafeStopHz := Max(ARangeStopHz, SafeStartHz);
         Result := Exp(Ln(SafeStartHz) + (Ln(SafeStopHz) - Ln(SafeStartHz)) * T);
       end;
+    afsMel:    Result := Mapped(nskMel);
+    afsBark:   Result := Mapped(nskBark);
+    afsErb:    Result := Mapped(nskErb);
+    afsPeriod: Result := Mapped(nskPeriod);
   else
     Result := ARangeStartHz;
   end;
