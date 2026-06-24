@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "plan": "audacity-parity-plan",
+  "planDoc": "cli/spec/audacity-parity-plan.md",
+  "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
+  "status": "active",
+  "createdAt": "2026-06-25",
+  "updatedAt": "2026-06-25",
+  "decisions": [
+    { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
+    { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
+    { "id": "DA3", "text": "Scope = full Audacity spectrogram parity: frequency scales mel/bark/erb/period; algorithm Pitch (EAC, enhanced autocorrelation); zero-padding factor (FFTLength = windowSize x pad, EAC -> pad 1). Wavelet algorithm is out of scope." },
+    { "id": "DA4", "text": "Gates: golden regression (primary) + closed-form/synthetic unit tests (mel/bark/erb/period by formula; EAC by known-f0 synthetic -> period peak) + worker contract (additive) ; structural vs Audacity captures is non-blocking (D6 philosophy, same as ffmpeg)." },
+    { "id": "DA5", "text": "Worker JSON contract: additive only (scoped-closure gate preserved). Run the contract suite before marking any worker-touching step done." },
+    { "id": "DA6", "text": "Process: per-step atomic commits prefixed with the step id; NO push (origin left to the user); pause at phase boundaries for review." },
+    { "id": "DA7", "text": "This plan is a prerequisite for the Spectrogram UI plan (Plan B): the UI settings panel must expose the full extended capability set produced here." }
+  ],
+  "steps": [
+    {
+      "id": "B0.1",
+      "phase": 0,
+      "title": "Plan & ledger",
+      "status": "done",
+      "dependsOn": [],
+      "artifacts": ["cli/spec/audacity-parity-plan.md", "cli/spec/audacity-parity-progress.json"],
+      "verify": "ledger JSON parses; dependsOn DAG acyclic; plan + ledger committed",
+      "startedAt": "2026-06-25T00:00:00Z",
+      "finishedAt": "2026-06-25T00:00:00Z",
+      "blockedReason": null,
+      "evidence": [
+        "Authored the Audacity full-parity plan + this ledger after the AU3 source investigation (NumberScale.h, lib-fft/Spectrum.cpp, SpectrogramSettings.h, SpectrumCache.cpp). Borrow map + single-FFT decision (DA1) recorded.",
+        "dependsOn DAG is acyclic: B0.1 -> B0.2 -> {B1.1->B1.2, B2.1->B2.2, B3.1->B3.2} -> B4.1 -> B4.2 -> B4.3.",
+        "Committed as B0.1 (single commit, no push)."
+      ]
+    },
+    {
+      "id": "B0.2",
+      "phase": 0,
+      "title": "AU3 provenance extraction + harness readiness",
+      "status": "not-started",
+      "dependsOn": ["B0.1"],
+      "artifacts": ["cli/scripts/extract-au3-reference.ps1", "cli/spec/au3-reference/", "cli/scripts/run-parity-tests.ps1"],
+      "verify": "extract script is reproducible (re-run -> identical SHA-256 manifest); run-parity-tests.ps1 -Suite all still green (no behaviour change yet)",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B1.1",
+      "phase": 1,
+      "title": "NumberScale Pascal port + closed-form unit tests",
+      "status": "not-started",
+      "dependsOn": ["B0.2"],
+      "artifacts": ["cli/core/SpectrumCoreNumberScale.pas", "cli/tests/SpectrumCoreCliTests.pas"],
+      "verify": "unit suite green: mel(1000)/bark/erb/period endpoints, monotonicity, hz->scale->hz round-trip within tolerance (ported verbatim from AU3 NumberScale.h formulas)",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B1.2",
+      "phase": 1,
+      "title": "Integrate mel/bark/erb/period into the frequency map (one-shot + worker) + goldens",
+      "status": "not-started",
+      "dependsOn": ["B1.1"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/spec/parity-matrix.json", "cli/tests/golden"],
+      "verify": "ProjectedFrequencyHz + inverse use NumberScale for mel/bark/erb/period; --fscale mel|bark|erb|period in one-shot and worker get-tile (binFrequenciesHz); golden suite green; contract suite green (additive)",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B2.1",
+      "phase": 2,
+      "title": "Pitch (EAC) core on FFTW + synthetic unit tests",
+      "status": "not-started",
+      "dependsOn": ["B0.2"],
+      "artifacts": ["cli/core/SpectrumCorePitchEac.pas", "cli/tests/SpectrumCoreStreamTests.pas"],
+      "verify": "EAC algorithm ported from AU3 Spectrum.cpp (cube-root power -> 2nd real FFT via FFTW -> Tolonen-Karjalainen peak-pruning); synthetic test: sine440 -> EAC peak at period ~ 1/440; multitone -> fundamental",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B2.2",
+      "phase": 2,
+      "title": "data=pitch (EAC) in one-shot + worker + goldens + structural",
+      "status": "not-started",
+      "dependsOn": ["B2.1"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/golden"],
+      "verify": "new DataMode admPitchEAC wired end-to-end (--data pitch); golden suite green; contract suite green (additive); structural vs Audacity pitch captures non-blocking",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B3.1",
+      "phase": 3,
+      "title": "Zero-padding factor in the analysis core + config + unit",
+      "status": "not-started",
+      "dependsOn": ["B0.2"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/tests/SpectrumCoreCliTests.pas"],
+      "verify": "FFTLength = windowSize x zeroPaddingFactor (EAC -> 1); windowed frame zero-padded before FFT; unit test: padding factor 2/4 -> denser/interpolated bins with peak preserved",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B3.2",
+      "phase": 3,
+      "title": "Zero-padding in one-shot + worker + goldens",
+      "status": "not-started",
+      "dependsOn": ["B3.1"],
+      "artifacts": ["cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas", "cli/tests/golden"],
+      "verify": "--zero-padding / zeroPaddingFactor exposed in one-shot and worker open-analysis; golden suite green; contract suite green (additive)",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B4.1",
+      "phase": 4,
+      "title": "Full golden matrix additions (new scales / EAC / padding)",
+      "status": "not-started",
+      "dependsOn": ["B1.2", "B2.2", "B3.2"],
+      "artifacts": ["cli/spec/parity-matrix.json", "cli/tests/golden"],
+      "verify": "sampled cross-product extended with mel/bark/erb/period, data=pitch, and zero-padding (compact binary manifests, sha256-locked); golden suite green",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B4.2",
+      "phase": 4,
+      "title": "Window-set parity vs Audacity + structural tolerances/refs",
+      "status": "not-started",
+      "dependsOn": ["B4.1"],
+      "artifacts": ["cli/spec/parity-tolerances.json", "cli/core/SpectrumCoreAnalysisConfig.pas"],
+      "verify": "Audacity window set (incl. Gaussian sigmas) reconciled against the 21 windows (add or document gaps); parity-tolerances.json structural references updated for the new features",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    },
+    {
+      "id": "B4.3",
+      "phase": 4,
+      "title": "Gate ledger + contract doc + status=complete",
+      "status": "not-started",
+      "dependsOn": ["B4.2"],
+      "artifacts": ["lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/fftw-worker-probe-contract.md", "cli/spec/cli-contract.md", "cli/spec/audacity-parity-progress.json"],
+      "verify": "run-parity-tests.ps1 -Suite all green; gate ledger updated (Audacity full-parity gate); worker/CLI contracts updated additively; plan status set complete",
+      "startedAt": null,
+      "finishedAt": null,
+      "blockedReason": null,
+      "evidence": []
+    }
+  ],
+  "log": [
+    { "ts": "2026-06-25T00:00:00Z", "step": "B0.1", "event": "done", "note": "Plan + ledger created. Investigation: AU3 spectrogram parity needs NumberScale.h (mel/bark/erb/period, pure math), lib-fft/Spectrum.cpp EAC (autocorrelation), zero-padding (SpectrogramSettings). Decision DA1: keep a single FFT (FFTW) -- port the EAC algorithm + scale formulas onto FFTW rather than linking AU3's FFT; borrow reproducibly via an extraction script (provenance + SHA-256). Prerequisite for the UI plan (Plan B)." }
+  ]
+}
