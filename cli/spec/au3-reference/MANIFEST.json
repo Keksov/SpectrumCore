@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "note": "Verbatim Audacity 3.7.8 reference sources for the SpectrumCore Audacity-parity port (DA2). Read-only provenance; ported (not linked) onto FFTW (DA1). GPL; (c) the Audacity Team. Regenerate with cli/scripts/extract-au3-reference.ps1.",
+  "audacityVersion": "3.7.8",
+  "sourceRoot": "lib/vendor/audacity/3.7.8",
+  "files": [
+    {
+      "file": "NumberScale.h",
+      "sourcePath": "libraries/lib-screen-geometry/NumberScale.h",
+      "role": "ported",
+      "note": "mel/bark/erb/period closed-form math (B1)",
+      "bytes": 6198,
+      "sha256": "22b3fbf914b5c18b104c209ae4ff38b4705d1a00c6aefb3d668308f9b92f1208"
+    },
+    {
+      "file": "Spectrum.cpp",
+      "sourcePath": "libraries/lib-fft/Spectrum.cpp",
+      "role": "ported",
+      "note": "Pitch (EAC) autocorrelation algorithm (B2)",
+      "bytes": 3362,
+      "sha256": "cd13499efb473449ba0b3442c039622daaab33c55007997fa52e0d6676690ade"
+    },
+    {
+      "file": "Spectrum.h",
+      "sourcePath": "libraries/lib-fft/Spectrum.h",
+      "role": "reference",
+      "note": "ComputeSpectrum signature (B2)",
+      "bytes": 658,
+      "sha256": "371da107618181bb04811a9d63bd0aed6725f7abb958dbf95f15e1a3eb6d3cca"
+    },
+    {
+      "file": "FFT.h",
+      "sourcePath": "libraries/lib-fft/FFT.h",
+      "role": "reference",
+      "note": "WindowFunc / RealFFT / PowerSpectrum conventions (B2)",
+      "bytes": 4687,
+      "sha256": "a110e491d7688a97e80f755554007f1a8057bc1e4b0b22f8f4bad8907c750900"
+    },
+    {
+      "file": "SpectrogramSettings.h",
+      "sourcePath": "libraries/lib-wave-track-settings/SpectrogramSettings.h",
+      "role": "reference",
+      "note": "parameter model: scaleType / algorithm / zeroPaddingFactor (B1/B2/B3)",
+      "bytes": 5981,
+      "sha256": "73d4b366ad9f49ce5950aa647fc210b45365faf1bd7e6b2230719b049524fb0d"
+    }
+  ]
+}

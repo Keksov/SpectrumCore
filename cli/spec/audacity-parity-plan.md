@@ -86,7 +86,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
 
 **Phase 0 — Foundation**
 - [x] **B0.1 — Plan & ledger.** This document + [audacity-parity-progress.json](audacity-parity-progress.json).
-- [ ] **B0.2 — AU3 provenance extraction + harness readiness.** `extract-au3-reference.ps1`
+- [x] **B0.2 — AU3 provenance extraction + harness readiness.** `extract-au3-reference.ps1`
   copies `NumberScale.h` + `Spectrum.cpp` → `cli/spec/au3-reference/` with a SHA-256 manifest
   (reproducible re-run); confirm `-Suite all` still green (no behaviour change yet).
 
