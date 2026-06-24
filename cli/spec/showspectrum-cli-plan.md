@@ -346,7 +346,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
 
 ### Phase 5 — Acceptance consolidation
 
-- [ ] **S5.1 — Full golden regression matrix.**
+- [x] **S5.1 — Full golden regression matrix.**
   - Actions: expand `parity-matrix.json` to cover the 7 fixtures + the long fixture across
     a sampled cross-product of scale/win_func/fscale/data/mode/gain/drange. Freeze goldens.
   - Verification: `run-parity-tests.ps1 -Suite golden` fully green.

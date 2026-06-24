@@ -113,6 +113,34 @@
       "args": ["--window", "512", "--hop", "512", "--mode", "separate", "--start", "200", "--stop", "2000", "--scale", "db"],
       "golden": "stereo-binary-separate-band200-2000-w512.json",
       "toleranceProfile": "binary-matrix"
-    }
+    },
+
+    { "id": "m-sine440",   "target": "binary", "fixture": "sine440_1s_mono_44k.wav",            "args": ["--window","1024","--hop","512"], "golden": "m-sine440.json",   "toleranceProfile": "binary-matrix" },
+    { "id": "m-multitone", "target": "binary", "fixture": "multitone_440_880_1760_2s.wav",      "args": ["--window","1024","--hop","512"], "golden": "m-multitone.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-chirp",     "target": "binary", "fixture": "chirp_20_8000_3s.wav",               "args": ["--window","1024","--hop","512"], "golden": "m-chirp.json",     "toleranceProfile": "binary-matrix" },
+    { "id": "m-impulse",   "target": "binary", "fixture": "impulse_train_2s.wav",               "args": ["--window","1024","--hop","512"], "golden": "m-impulse.json",   "toleranceProfile": "binary-matrix" },
+    { "id": "m-silence",   "target": "binary", "fixture": "silence_1s.wav",                     "args": ["--window","1024","--hop","512"], "golden": "m-silence.json",   "toleranceProfile": "binary-matrix" },
+    { "id": "m-melodic",   "target": "binary", "fixture": "melodic_contour_pitch_eac_4s.wav",   "args": ["--window","1024","--hop","512"], "golden": "m-melodic.json",   "toleranceProfile": "binary-matrix" },
+    { "id": "m-transient", "target": "binary", "fixture": "transient_burst_reassignment_2s.wav","args": ["--window","1024","--hop","512"], "golden": "m-transient.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-stereo-combined", "target": "binary", "fixture": "stereo_440_880_1s.wav",        "args": ["--window","1024","--hop","512"], "golden": "m-stereo-combined.json", "toleranceProfile": "binary-matrix" },
+
+    { "id": "m-mt-sqrt",  "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--scale","sqrt"],  "golden": "m-mt-sqrt.json",  "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-cbrt",  "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--scale","cbrt"],  "golden": "m-mt-cbrt.json",  "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-5thrt", "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--scale","5thrt"], "golden": "m-mt-5thrt.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-lin",   "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--scale","lin"],   "golden": "m-mt-lin.json",   "toleranceProfile": "binary-matrix" },
+
+    { "id": "m-mt-blackman", "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--win_func","blackman"], "golden": "m-mt-blackman.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-flattop",  "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--win_func","flattop"],  "golden": "m-mt-flattop.json",  "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-bnuttall", "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--win_func","bnuttall"], "golden": "m-mt-bnuttall.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-welch",    "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--win_func","welch"],    "golden": "m-mt-welch.json",    "toleranceProfile": "binary-matrix" },
+    { "id": "m-mt-dolph",    "target": "binary", "fixture": "multitone_440_880_1760_2s.wav", "args": ["--window","1024","--hop","512","--win_func","dolph"],    "golden": "m-mt-dolph.json",    "toleranceProfile": "binary-matrix" },
+
+    { "id": "m-chirp-flog",  "target": "binary", "fixture": "chirp_20_8000_3s.wav", "args": ["--window","1024","--hop","512","--fscale","log","--start","50","--stop","8000"], "golden": "m-chirp-flog.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-chirp-phase", "target": "binary", "fixture": "chirp_20_8000_3s.wav", "args": ["--window","1024","--hop","512","--data","phase"],  "golden": "m-chirp-phase.json",  "toleranceProfile": "binary-matrix" },
+    { "id": "m-transient-uphase",   "target": "binary", "fixture": "transient_burst_reassignment_2s.wav", "args": ["--window","1024","--hop","512","--data","uphase"],   "golden": "m-transient-uphase.json",   "toleranceProfile": "binary-matrix" },
+    { "id": "m-transient-reassign", "target": "binary", "fixture": "transient_burst_reassignment_2s.wav", "args": ["--window","1024","--hop","512","--data","reassign"], "golden": "m-transient-reassign.json", "toleranceProfile": "binary-matrix" },
+
+    { "id": "m-stereo-separate", "target": "binary", "fixture": "stereo_440_880_1s.wav", "args": ["--window","1024","--hop","512","--mode","separate"], "golden": "m-stereo-separate.json", "toleranceProfile": "binary-matrix" },
+    { "id": "m-sine440-gain2-dr60", "target": "binary", "fixture": "sine440_1s_mono_44k.wav", "args": ["--window","1024","--hop","512","--gain","2","--db-floor","-60"], "golden": "m-sine440-gain2-dr60.json", "toleranceProfile": "binary-matrix" }
   ]
 }
