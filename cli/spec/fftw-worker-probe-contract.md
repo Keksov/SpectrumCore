@@ -77,8 +77,19 @@ Request:
 Response:
 
 ```json
-{"ok":true,"cmd":"get-tile","analysisId":"a1","frameStart":40,"frameCount":2,"binStart":4,"binCount":16,"sourceBinCount":182,"data":"magnitude","fscale":"log","viewStartHz":80.0,"viewStopHz":4000.0,"binFrequenciesHz":[80.0,97.2,...,4000.0],"frames":[{"frameIndex":40,"timeSec":0.487,"bins":[...]},{"frameIndex":41,"timeSec":0.499,"bins":[...]}]}
+{"ok":true,"cmd":"get-tile","analysisId":"a1","frameStart":40,"frameCount":2,"zoom":0,"emittedFrameCount":2,"binStart":4,"binCount":16,"sourceBinCount":182,"data":"magnitude","fscale":"log","viewStartHz":80.0,"viewStopHz":4000.0,"binFrequenciesHz":[80.0,97.2,...,4000.0],"frames":[{"frameIndex":40,"timeSec":0.487,"bins":[...]},{"frameIndex":41,"timeSec":0.499,"bins":[...]}]}
 ```
+
+Additive time/zoom addressing (W2): instead of `frameStart`/`frameCount` the request may
+give `timeStartSec`/`timeEndSec` (mapped to full-resolution frames via the analysis frame
+times), and an optional `zoom` (default `0`). `zoom = z` returns the overview-pyramid tier
+`z`: the requested full-resolution frame span is max-pooled in time by `2^z` (a coarse cell
+is `>=` each fine cell it covers, so peaks survive zoom-out). The response echoes the
+requested span in `frameCount` (full-resolution frames), the actual emitted count in
+`emittedFrameCount` (== number of `frames`), and the clamped `zoom`; each emitted frame's
+`frameIndex`/`timeSec` is its first covered full-resolution frame. `zoom = 0` is identical to
+the legacy full-resolution response. Example: `{"cmd":"get-tile","analysisId":"a1",
+"timeStartSec":0.40,"timeEndSec":0.55,"zoom":2,"viewBinCount":16}`.
 
 ### `aux-transform`
 

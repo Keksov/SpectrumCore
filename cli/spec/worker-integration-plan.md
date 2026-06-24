@@ -1,6 +1,6 @@
 # Worker Integration Plan (follow-on to showspectrum-cli)
 
-Status: **planned (not started)**
+Status: **in progress** — W2 done (2026-06-24); W3, W1 remaining
 Created: 2026-06-23
 Parent plan: [showspectrum-cli-plan.md](showspectrum-cli-plan.md)
 Authoritative parent ledger: [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
@@ -42,16 +42,16 @@ Recorded in the parent ledger `log[]`:
 
 ## Work items
 
-### W2 — worker `get-tile` by `(timeStart, timeEnd, zoom)` + overview pyramid  (UI-critical: time slider)
-- Actions: extend `HandleGetTile` to *also* accept `timeStartSec`/`timeEndSec`/`zoom`
-  (keep the existing `frameStart`/`frameCount` form — additive). Map time→full frames
-  via the analysis frame times, select tier = `zoom`, return the covering tier slice
-  with `binFrequenciesHz` and an echoed `zoom`/`tier`. Build a `TOverviewPyramid`
-  alongside the active analysis (cost ≈ 2× the magnitude store; or build lazily/by
-  budget).
-- Verify: a zoom-0 time-range tile equals the existing frame-range tile over the same
-  range; coarser tiers are monotone reductions; `contract` suite green; add a harness
-  check driving the worker.
+### W2 — worker `get-tile` by `(timeStart, timeEnd, zoom)` + overview pyramid  (UI-critical: time slider) — DONE 2026-06-24
+- Delivered: `HandleGetTile` accepts `timeStartSec`/`timeEndSec` (mapped via the new public
+  `TFftwAnalysis.FrameIndexAtTime`) and an optional `zoom`; `WriteTileResponse` max-pools the
+  full-resolution tile via the tested `TOverviewPyramid` and emits tier `zoom`, echoing
+  `zoom` + `emittedFrameCount`. Additive (existing `frameStart`/`frameCount` path unchanged;
+  `zoom = 0` byte-identical to the legacy response). Contract doc updated.
+- Verified (contract suite): get-tile by time @zoom0 == frame-range tile (max diff 0);
+  get-tile @zoom1 == max-pool of adjacent frame pairs (4 frames; frame0 = max of full 0,1).
+  Implementation note: the pyramid is built per request over the requested range (W3 will add
+  the byte-budgeted result cache).
 
 ### W3 — budgeted tile cache in the worker
 - Actions: route `get-tile` results through `TTileCache`, keyed by

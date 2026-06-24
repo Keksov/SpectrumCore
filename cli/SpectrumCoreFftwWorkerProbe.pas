@@ -18,6 +18,7 @@ uses
   SpectrumCoreWavReader,
   SpectrumCoreFftw3f,
   SpectrumCoreViewportCache,
+  SpectrumCoreOverview,
   SpectrumCoreBackendCaps,
   SpectrumCoreAvtxBridge,
   SpectrumCoreFftwBackend,
@@ -477,7 +478,7 @@ end;
 
 procedure WriteTileResponse(AAnalysis: TFftwAnalysis;
   AFrameStart, AFrameCount, ABinStart, ABinCount, ADisplayBinCount: Integer;
-  AUseConfiguredRange: Boolean);
+  AUseConfiguredRange: Boolean; AZoom: Integer);
 var
   FrameIdx: Integer;
   BinIdx: Integer;
@@ -490,18 +491,12 @@ var
   Signature: TViewportCacheSignature;
   BinFrequenciesHz: array of Double;
   TileValues: array of Single;
+  Pyr: TOverviewPyramid;
+  UsePyramid: Boolean;
+  EmitFrames: Integer;
+  Factor: Integer;
+  SrcFrame: Integer;
 begin
-  Write('{"ok":true,"cmd":"get-tile"');
-  Write(',"analysisId":"', EscapeJson(AAnalysis.AnalysisId), '"');
-  Write(',"frameStart":', AFrameStart);
-  Write(',"frameCount":', AFrameCount);
-  Write(',"binStart":', ABinStart);
-  Write(',"binCount":', ADisplayBinCount);
-  Write(',"sourceBinCount":', ABinCount);
-  Write(',"data":"', AnalysisDataModeName(AAnalysis.Config.DataMode), '"');
-  Write(',"fscale":"', AnalysisFrequencyScaleName(AAnalysis.Config.FrequencyScale), '"');
-  Write(',"viewStartHz":', JsonFloat(EffectiveStartFrequencyHz(AAnalysis.Config)));
-  Write(',"viewStopHz":', JsonFloat(EffectiveStopFrequencyHz(AAnalysis.Config, AAnalysis.SampleRate)));
   if AUseConfiguredRange then
   begin
     RangeStartHz := EffectiveStartFrequencyHz(AAnalysis.Config);
@@ -548,33 +543,72 @@ begin
   TileCacheRangeStartHz := RangeStartHz;
   TileCacheRangeStopHz := RangeStopHz;
 
-  Write(',"binFrequenciesHz":[');
-  for BinIdx := 0 to ADisplayBinCount - 1 do
+  { Zoom>0: emit the max-pooled tier `zoom` (downsampled in time by 2^zoom) using
+    the tested overview pyramid built over this tile's full-resolution values.
+    Zoom 0 (default) is byte-identical to the legacy full-resolution response. }
+  if AZoom < 0 then AZoom := 0;
+  UsePyramid := (AZoom > 0) and (AFrameCount > 0) and (ADisplayBinCount > 0);
+  Pyr := nil;
+  Factor := 1;
+  EmitFrames := AFrameCount;
+  if UsePyramid then
   begin
-    if BinIdx > 0 then
-      Write(',');
-    Write(JsonFloat(BinFrequenciesHz[BinIdx]));
+    Pyr := TOverviewPyramid.Create(@TileValues[0], AFrameCount, ADisplayBinCount, 1);
+    if AZoom > Pyr.TierCount - 1 then
+      AZoom := Pyr.TierCount - 1;
+    EmitFrames := Pyr.TierFrameCount(AZoom);
+    Factor := Pyr.DownsampleFactor(AZoom);
   end;
-  Write(']');
-  Write(',"frames":[');
-  for FrameIdx := 0 to AFrameCount - 1 do
-  begin
-    if FrameIdx > 0 then
-      Write(',');
-    Write('{"frameIndex":', AFrameStart + FrameIdx);
-    Write(',"timeSec":', JsonFloat(AAnalysis.FrameTime(AFrameStart + FrameIdx)));
-    Write(',"bins":[');
+
+  try
+    Write('{"ok":true,"cmd":"get-tile"');
+    Write(',"analysisId":"', EscapeJson(AAnalysis.AnalysisId), '"');
+    Write(',"frameStart":', AFrameStart);
+    Write(',"frameCount":', AFrameCount);
+    Write(',"zoom":', AZoom);
+    Write(',"emittedFrameCount":', EmitFrames);
+    Write(',"binStart":', ABinStart);
+    Write(',"binCount":', ADisplayBinCount);
+    Write(',"sourceBinCount":', ABinCount);
+    Write(',"data":"', AnalysisDataModeName(AAnalysis.Config.DataMode), '"');
+    Write(',"fscale":"', AnalysisFrequencyScaleName(AAnalysis.Config.FrequencyScale), '"');
+    Write(',"viewStartHz":', JsonFloat(EffectiveStartFrequencyHz(AAnalysis.Config)));
+    Write(',"viewStopHz":', JsonFloat(EffectiveStopFrequencyHz(AAnalysis.Config, AAnalysis.SampleRate)));
+
+    Write(',"binFrequenciesHz":[');
     for BinIdx := 0 to ADisplayBinCount - 1 do
     begin
       if BinIdx > 0 then
         Write(',');
-      Write(JsonFloat(TileValues[(FrameIdx * ADisplayBinCount) + BinIdx]));
+      Write(JsonFloat(BinFrequenciesHz[BinIdx]));
+    end;
+    Write(']');
+    Write(',"frames":[');
+    for FrameIdx := 0 to EmitFrames - 1 do
+    begin
+      if FrameIdx > 0 then
+        Write(',');
+      SrcFrame := FrameIdx * Factor;
+      Write('{"frameIndex":', AFrameStart + SrcFrame);
+      Write(',"timeSec":', JsonFloat(AAnalysis.FrameTime(AFrameStart + SrcFrame)));
+      Write(',"bins":[');
+      for BinIdx := 0 to ADisplayBinCount - 1 do
+      begin
+        if BinIdx > 0 then
+          Write(',');
+        if UsePyramid then
+          Write(JsonFloat(Pyr.Value(AZoom, FrameIdx, BinIdx)))
+        else
+          Write(JsonFloat(TileValues[(FrameIdx * ADisplayBinCount) + BinIdx]));
+      end;
+      Write(']}');
     end;
     Write(']}');
+    WriteLn;
+    Flush(Output);
+  finally
+    Pyr.Free;
   end;
-  Write(']}');
-  WriteLn;
-  Flush(Output);
 end;
 
 procedure WriteCloseResponse(const AAnalysisId: string);
@@ -1161,11 +1195,35 @@ var
   BinCount: Integer;
   DisplayBinCount: Integer;
   UseConfiguredRange: Boolean;
+  Zoom: Integer;
+  TimeStartSec: Double;
+  TimeEndSec: Double;
+  FrameEnd: Integer;
 begin
   AnalysisId := JsonString(AObj, 'analysisId', '');
   EnsureCurrent(AnalysisId, 'get-tile');
-  FrameStart := JsonInteger(AObj, 'frameStart', 0);
-  FrameCount := JsonInteger(AObj, 'frameCount', 1);
+  { Additive time-range addressing: (timeStartSec, timeEndSec) -> full-res frames
+    via the analysis frame times. Falls back to (frameStart, frameCount). }
+  if JsonHas(AObj, 'timeStartSec') or JsonHas(AObj, 'timeEndSec') then
+  begin
+    TimeStartSec := JsonFloatValue(AObj, 'timeStartSec', 0.0);
+    TimeEndSec := JsonFloatValue(AObj, 'timeEndSec', Current.DurationSec);
+    FrameStart := Current.FrameIndexAtTime(TimeStartSec);
+    FrameEnd := Current.FrameIndexAtTime(TimeEndSec);
+    if FrameEnd < FrameStart then
+    begin
+      FrameCount := FrameStart;
+      FrameStart := FrameEnd;
+      FrameEnd := FrameCount;
+    end;
+    FrameCount := FrameEnd - FrameStart + 1;
+  end
+  else
+  begin
+    FrameStart := JsonInteger(AObj, 'frameStart', 0);
+    FrameCount := JsonInteger(AObj, 'frameCount', 1);
+  end;
+  Zoom := JsonInteger(AObj, 'zoom', 0);
   UseConfiguredRange := not JsonHas(AObj, 'binStart') and not JsonHas(AObj, 'binCount');
   if JsonHas(AObj, 'binStart') then
     BinStart := JsonInteger(AObj, 'binStart', 0)
@@ -1183,7 +1241,7 @@ begin
   if DisplayBinCount <= 0 then
     DisplayBinCount := BinCount;
   WriteTileResponse(Current, FrameStart, FrameCount, BinStart, BinCount, DisplayBinCount,
-    UseConfiguredRange);
+    UseConfiguredRange, Zoom);
 end;
 
 procedure HandleCloseAnalysis(AObj: TJSONObject);

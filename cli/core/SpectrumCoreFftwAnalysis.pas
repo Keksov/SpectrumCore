@@ -95,6 +95,7 @@ type
     destructor Destroy; override;
     procedure GetTileBounds(var AFrameStart, AFrameCount, ABinStart, ABinCount: Integer);
     function FrameTime(AFrameIndex: Integer): Single; inline;
+    function FrameIndexAtTime(ATimeSec: Single): Integer;
     function BinHz(ABinIndex: Integer): Single; inline;
     function DataValueAt(AFrameIndex, ABinIndex: Integer): Single;
     function MagnitudeAt(AFrameIndex, ABinIndex: Integer): Single;
@@ -554,6 +555,11 @@ end;
 function TFftwAnalysis.FrameTime(AFrameIndex: Integer): Single;
 begin
   Result := FFrameTimes[AFrameIndex];
+end;
+
+function TFftwAnalysis.FrameIndexAtTime(ATimeSec: Single): Integer;
+begin
+  Result := FrameIndexFromTime(ATimeSec);
 end;
 
 function TFftwAnalysis.BinHz(ABinIndex: Integer): Single;
