@@ -64,3 +64,28 @@ These are open by decision, not by omission:
 
 - Working tree clean at branch tip; vendor pins match the Phase 6 expected values above and report clean status.
 - FFTW remains the canonical primary spectral / query core; AVTX is the accepted auxiliary transform and editing-preview path; Audacity remains reference-only.
+
+## showspectrumpic Compute-Core Gate — CLOSED (2026-06-24)
+
+The CLI compute-core parity plan ([cli/spec/showspectrum-cli-plan.md](../../../../cli/spec/showspectrum-cli-plan.md),
+ledger [showspectrum-cli-progress.json](../../../../cli/spec/showspectrum-cli-progress.json))
+is complete: all 20 steps `done`. The compute core mirrors ffmpeg `showspectrumpic`
+*computation* (no UI chrome) on one shared FFTW kernel used by both the one-shot CLI
+and the JSON worker.
+
+- **Acceptance harness** `cli/scripts/run-parity-tests.ps1` -- `-Suite all` green:
+  ledger (DAG), unit (closed-form numeric), golden (deterministic regression),
+  structural (non-blocking), contract (worker JSON regression).
+- **Parameters** (ported from vendored ffmpeg `avf_showspectrum.c` / `window_func.h`):
+  intensity scale family, 21-window set, gain/drange/limit/start/stop/saturation,
+  data magnitude/phase/uphase/reassign, fscale lin/log, mode combined/separate.
+- **Outputs**: JSONL + binary float32 matrix + JSON manifest (SHA-256) + optional
+  parity BMP raster.
+- **Long-file**: streaming bounded-memory STFT, overview pyramid, budgeted LRU cache.
+- **Golden corpus**: compact binary manifests (sha256-locked) over a sampled
+  cross-product of the 7 R5A fixtures; structural tolerances + reference policy in
+  `cli/spec/parity-tolerances.json`.
+- **Worker contract** unchanged except additive echoes (scoped-closure preserved).
+- **Deferred (additive, tracked)**: worker get-tile by time/zoom + pyramid, budgeted
+  cache in the worker, worker export-matrix -- see
+  [cli/spec/worker-integration-plan.md](../../../../cli/spec/worker-integration-plan.md).

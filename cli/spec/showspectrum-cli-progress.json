@@ -3,7 +3,7 @@
   "plan": "showspectrum-cli-plan",
   "planDoc": "cli/spec/showspectrum-cli-plan.md",
   "title": "SpectrumCore CLI Compute Core — showspectrumpic Parity",
-  "status": "active",
+  "status": "complete",
   "createdAt": "2026-06-09",
   "updatedAt": "2026-06-23",
   "decisions": {
@@ -387,14 +387,19 @@
       "id": "S5.3",
       "phase": 5,
       "title": "Gate ledger update + final status",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["S5.2"],
-      "artifacts": ["lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/showspectrum-cli-progress.json"],
+      "artifacts": ["lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/showspectrum-cli-progress.json", "cli/spec/showspectrum-cli-final-status.md"],
       "verify": "run-parity-tests.ps1 -Suite all green; ledger all steps done; plan status set complete",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-24T08:20:46Z",
+      "finishedAt": "2026-06-24T08:24:00Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Appended a 'showspectrumpic Compute-Core Gate -- CLOSED (2026-06-24)' section to gate-consolidation-status-2026-06-08.md summarizing the closed gate (harness suites, parameters, outputs, long-file, golden corpus, additive worker contract, tracked deferrals).",
+        "Wrote cli/spec/showspectrum-cli-final-status.md (final summary: acceptance table, what shipped per decision D1-D8, decisions/deviations, next steps).",
+        "Set plan status = complete (this ledger + showspectrum-cli-plan.md header). All 20 steps done.",
+        "run-parity-tests.ps1 -Suite all -> exit 0: ledger 4/4, unit 3/3 (92 asserts + streamed==batch), golden 42/42, structural 4/4 (non-blocking), contract 11/11."
+      ]
     }
   ],
   "log": [
@@ -418,6 +423,8 @@
     { "ts": "2026-06-23T20:08:53Z", "step": "S4.3", "event": "done", "note": "Budgeted LRU TTileCache (eviction): total bytes bounded by budget; stress test (3-tile budget, 10 churning keys, 200 reqs) shows evictions, peak<=budget, and correct tiles after eviction/refetch (unit 92/92). Worker ViewportCache integration deferred (additive; contract green). -Suite all exit 0. Phase 4 complete." },
     { "ts": "2026-06-23T20:08:53Z", "step": "-", "event": "note", "note": "Decision: keep the deferred worker integrations (S3.1 export-matrix, S4.2 time/zoom tiling, S4.3 budgeted cache) out of the 20-step plan to avoid derailing; recorded them as an additive follow-on in cli/spec/worker-integration-plan.md. Proceeding with the main plan (Phase 5)." },
     { "ts": "2026-06-24T08:17:17Z", "step": "S5.1", "event": "done", "note": "Full golden matrix via compact binary manifests (sha256-locked): 7 fixtures canonical + scale/win_func(incl dolph)/fscale/data(incl reassign)/mode/gain cross-product. -Suite golden 42/42 green; corpus ~193 KB." },
-    { "ts": "2026-06-24T08:20:46Z", "step": "S5.2", "event": "done", "note": "Finalized parity-tolerances.json (per-mode profiles + structural section + ffmpeg/Audacity references + golden/unit fallback). Structural suite adds dominant-peak checks: sine440 ~440 Hz, multitone maxima at 440/880/1760. -Suite structural 4/4 green (non-blocking)." }
+    { "ts": "2026-06-24T08:20:46Z", "step": "S5.2", "event": "done", "note": "Finalized parity-tolerances.json (per-mode profiles + structural section + ffmpeg/Audacity references + golden/unit fallback). Structural suite adds dominant-peak checks: sine440 ~440 Hz, multitone maxima at 440/880/1760. -Suite structural 4/4 green (non-blocking)." },
+    { "ts": "2026-06-24T08:24:00Z", "step": "S5.3", "event": "done", "note": "Gate ledger updated (showspectrumpic compute-core gate CLOSED in gate-consolidation-status) + final status summary (showspectrum-cli-final-status.md); plan status set to complete. -Suite all green (ledger 4/4, unit 3/3, golden 42/42, structural 4/4, contract 11/11). All 20 steps done." },
+    { "ts": "2026-06-24T08:24:00Z", "step": "-", "event": "complete", "note": "SpectrumCore CLI compute-core plan COMPLETE: 20/20 steps done. Deferred worker integration tracked in worker-integration-plan.md." }
   ]
 }

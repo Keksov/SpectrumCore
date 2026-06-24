@@ -1,6 +1,6 @@
 # SpectrumCore CLI Compute Core — showspectrumpic Parity Plan
 
-Status: **active**
+Status: **complete** (all 20 steps done; final summary: [showspectrum-cli-final-status.md](showspectrum-cli-final-status.md))
 Created: 2026-06-09
 Authoritative progress ledger: [showspectrum-cli-progress.json](showspectrum-cli-progress.json)
 Scope: **CLI computational core only.** UI rendering (axes, legend, labels, color
@@ -359,7 +359,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done. Mirror of the JSON
     `parity-tolerances.json`.
   - DependsOn: S5.1.
 
-- [ ] **S5.3 — Gate ledger update + final status.**
+- [x] **S5.3 — Gate ledger update + final status.**
   - Actions: update [gate-consolidation-status-2026-06-08.md](../../lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md)
     (or successor) with the new showspectrumpic-compute gate; write a final status summary;
     set the plan `status` to `complete` in the ledger.
