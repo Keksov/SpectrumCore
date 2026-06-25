@@ -57,9 +57,11 @@ WAV goldens unchanged (byte-identical)`. Final: `run-parity-tests.ps1 -Suite all
 
 **Phase 0 — Foundation**
 - [x] **F0.1 — Plan & ledger.** This document + [audio-input-formats-progress.json](audio-input-formats-progress.json).
-- [ ] **F0.2 — uos build access + runtime DLLs + decode smoke.** Put uos src on the FPC unit
-  path (reference vs vendor — decided here); `uos_loadlib` → vendored win64 DLLs; a smoke
-  decodes a `.flac` fixture via `uos_File2Buffer` (sane rate/length).
+- [x] **F0.2 — uos build access + runtime DLLs + decode smoke.** Done: use uos decoder
+  *bindings* directly (`uos_libsndfile`/`uos_mpg123`/`uos_opus`) — standalone, no portaudio/
+  engine. Smoke (`SpectrumCoreUosSmoke.pas` + `build_uos_smoke_x64.bat`) decoded a real FLAC
+  via the vendored `LibSndFile-64.dll` (44100/2ch/52992 frames). uos referenced cross-repo
+  via `-Fu` (dev).
 
 **Phase 1 — Decode + dispatch**
 - [ ] **F1.1 — `SpectrumCoreUosDecoder`.** file → mono-channel float PCM + rate/channels/

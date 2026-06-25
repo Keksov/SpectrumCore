@@ -5,7 +5,7 @@
   "title": "SpectrumCore audio input formats (flac/ogg/mp3/opus via uos)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-25",
+  "updatedAt": "2026-06-25T18:33:56Z",
   "decisions": [
     { "id": "DF1", "text": "Decode in the backend (SpectrumCore) using uos uos_File2Buffer -> float PCM. WAV stays on the existing dependency-free SpectrumCoreWavReader (deterministic, no libs). Format dispatch by file extension: .wav -> own reader; .flac/.ogg/.mp3/.opus -> uos decoder." },
     { "id": "DF2", "text": "Formats: flac + ogg + mp3 + opus. uos routes flac/ogg/wav via libsndfile, mp3 via libmpg123, opus via libopusfile. All required Windows-64 DLLs are already vendored in-repo (GnauralCore/cli/vendor/uos/examples/lib/Windows/64bit: LibSndFile-64/LibMpg123-64/LibOpusFile-64; plus clean win64 sndfile/mpg123/opus from SpectrumCore's Audacity build) -- no external download. uos_loadlib points at the vendored DLLs." },
@@ -37,11 +37,19 @@
       "id": "F0.2",
       "phase": 0,
       "title": "uos build access + runtime DLL wiring + decode smoke",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["F0.1"],
-      "artifacts": ["cli/build_x64.bat", "cli/fpc-x64.cfg", "cli/scripts/run-parity-tests.ps1"],
+      "artifacts": ["cli/tests/SpectrumCoreUosSmoke.pas", "cli/build_uos_smoke_x64.bat"],
       "verify": "uos src on the FPC unit path (reference GnauralCore vendored copy or vendor into SpectrumCore -- decided here); uos_loadlib points at the vendored win64 DLLs; a smoke program decodes a .flac fixture via uos_File2Buffer and prints sane sampleRate/length",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-06-25T18:10:00Z",
+      "finishedAt": "2026-06-25T18:33:56Z",
+      "blockedReason": null,
+      "evidence": [
+        "REFINEMENT of DF1: use uos's decoder BINDINGS directly (uos_libsndfile / uos_mpg123 / uos_opus), NOT the uos engine (uos_File2Buffer). The bindings are standalone (uses only dynlibs/classes/ctypes; their own {$mode}, no uos_define.inc), so we avoid pulling portaudio + the heavy engine + the full uos define set. Same libsndfile/mpg123/opus underneath -- still 'decode via uos'.",
+        "uos build access: reference GnauralCore's vendored uos via FPC -Fu (..\\..\\GnauralCore\\cli\\vendor\\uos\\src) for now (dev; sibling repo). F1 may vendor the few binding units into SpectrumCore for self-containment.",
+        "cli/tests/SpectrumCoreUosSmoke.pas + cli/build_uos_smoke_x64.bat (copies LibSndFile-64.dll beside the exe). Smoke decoded a REAL FLAC (uos examples/sound/test.flac) via sf_Load + sf_open + sf_readf_float: samplerate=44100 channels=2 frames=52992 format=0x170002 (SF_FORMAT_FLAC|PCM_16), decoded 4096 frames -> exit 0.",
+        "Confirms: SpectrumCore compiles with the uos binding, dynamically loads the vendored win64 sndfile DLL, and decodes FLAC to float PCM with no FFTW/portaudio. Phase 0 complete."
+      ]
     },
     {
       "id": "F1.1",
@@ -85,6 +93,7 @@
     }
   ],
   "log": [
-    { "ts": "2026-06-25T00:00:00Z", "step": "F0.1", "event": "done", "note": "Audio-input-formats plan + ledger created. Decode flac/ogg/mp3/opus in the backend via uos (uos_File2Buffer); WAV stays on the existing reader (DF1). All win64 decoder DLLs already vendored in-repo -> no external download (DF2). flac lossless -> exact test; ogg/mp3/opus lossy -> smoke+structural (DF3). Prerequisite that simplifies the UI plan U1.2 (DF7)." }
+    { "ts": "2026-06-25T00:00:00Z", "step": "F0.1", "event": "done", "note": "Audio-input-formats plan + ledger created. Decode flac/ogg/mp3/opus in the backend via uos (uos_File2Buffer); WAV stays on the existing reader (DF1). All win64 decoder DLLs already vendored in-repo -> no external download (DF2). flac lossless -> exact test; ogg/mp3/opus lossy -> smoke+structural (DF3). Prerequisite that simplifies the UI plan U1.2 (DF7)." },
+    { "ts": "2026-06-25T18:33:56Z", "step": "F0.2", "event": "done", "note": "Spike OK. Refined DF1: use uos decoder BINDINGS (uos_libsndfile/mpg123/opus) directly, not the engine -> no portaudio. Smoke (SpectrumCoreUosSmoke.pas + build_uos_smoke_x64.bat) decoded a real FLAC via vendored LibSndFile-64.dll: 44100/2ch/52992 frames, exit 0. uos referenced cross-repo via -Fu (dev). Phase 0 complete." }
   ]
 }
