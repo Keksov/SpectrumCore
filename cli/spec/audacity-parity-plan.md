@@ -115,7 +115,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
   (open-analysis); goldens; `contract` green (additive).
 
 **Phase 4 — Finalize parity**
-- [ ] **B4.1 — Full golden matrix additions.** Extend the sampled cross-product with the new
+- [x] **B4.1 — Full golden matrix additions.** Extend the sampled cross-product with the new
   scales, data=pitch, and zero-padding (compact binary manifests, sha256-locked).
 - [ ] **B4.2 — Window-set parity vs Audacity + structural refs.** Reconcile Audacity's
   window set (incl. Gaussian sigmas) against the 21 windows; update structural references.

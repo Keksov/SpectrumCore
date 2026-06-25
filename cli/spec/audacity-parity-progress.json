@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-25T06:36:48Z",
+  "updatedAt": "2026-06-25T09:35:19Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -158,14 +158,17 @@
       "id": "B4.1",
       "phase": 4,
       "title": "Full golden matrix additions (new scales / EAC / padding)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B1.2", "B2.2", "B3.2"],
       "artifacts": ["cli/spec/parity-matrix.json", "cli/tests/golden"],
       "verify": "sampled cross-product extended with mel/bark/erb/period, data=pitch, and zero-padding (compact binary manifests, sha256-locked); golden suite green",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-25T09:30:00Z",
+      "finishedAt": "2026-06-25T09:35:19Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Extended the sampled cross-product (binary manifests, sha256-locked) for the new features: scales on chirp (mel/bark/erb/period) + multitone (mel/bark); data=pitch on sine440/melodic/multitone; zero-padding x2 (multitone) and x4 (sine440); plus the mel+zero-padding interaction (m-chirp-fmel-zpad2).",
+        "run-parity-tests.ps1 -Suite golden -> 54/54 green (was 42 at the showspectrum baseline; +12 across B1.2/B2.2/B3.2/B4.1). jsonl<->binary equivalence still holds for all 7 fixtures."
+      ]
     },
     {
       "id": "B4.2",
@@ -202,6 +205,7 @@
     { "ts": "2026-06-24T22:23:48Z", "step": "B2.1", "event": "done", "note": "TPitchEac: EAC ported from AU3 Spectrum.cpp onto FFTW (single FFT, one r2c plan; cube-root power -> 2nd FFT -> Tolonen-Karjalainen pruning -> reverse/scale). Synthetic: sine440 + multitone -> pitch peak 441.0 Hz. -Suite unit 3/3 (stream 9/9, +2 EAC)." },
     { "ts": "2026-06-24T22:30:59Z", "step": "B2.2", "event": "done", "note": "admPitchEAC end-to-end: FEacData store in TFftwAnalysis (TPitchEac per frame); one-shot --data pitch + worker data=pitch auto via ParseAnalysisDataMode. golden 48/48 (+2 pitch), contract 22/22 (+ worker pitch dominant-peak). Structural vs Audacity non-blocking. Phase 2 complete." },
     { "ts": "2026-06-25T06:31:30Z", "step": "B3.1", "event": "done", "note": "Zero-padding in TFftwAnalysis: FFftLength = WindowSize*factor (EAC->1), centered windowed frame, FSpectrumSize/BinHz from FFftLength, reassignment multiplier/centering updated. Config ZeroPaddingFactor (default 1). Unit: x2 -> 2048 FFT / 1025 bins / peak preserved. Default byte-identical (golden 48/48, contract 22/22, stream==batch 0)." },
-    { "ts": "2026-06-25T06:36:48Z", "step": "B3.2", "event": "done", "note": "one-shot --zero-padding + worker zeroPaddingFactor; ApplyConfiguredFrequencyBounds uses FftLength; open-analysis response gains fftLength/zeroPaddingFactor (additive). golden 49/49 (+m-mt-zpad2), contract 24/24 (worker pad2 -> fftLength 4096, binCount 2049). Phase 3 complete." }
+    { "ts": "2026-06-25T06:36:48Z", "step": "B3.2", "event": "done", "note": "one-shot --zero-padding + worker zeroPaddingFactor; ApplyConfiguredFrequencyBounds uses FftLength; open-analysis response gains fftLength/zeroPaddingFactor (additive). golden 49/49 (+m-mt-zpad2), contract 24/24 (worker pad2 -> fftLength 4096, binCount 2049). Phase 3 complete." },
+    { "ts": "2026-06-25T09:35:19Z", "step": "B4.1", "event": "done", "note": "Golden matrix breadth: +5 cases (m-mt-fmel/fbark/pitch, m-sine440-zpad4, m-chirp-fmel-zpad2 incl. scale+padding interaction). -Suite golden 54/54." }
   ]
 }
