@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "plan": "repo-structure-cleanup-plan",
+  "planDoc": "cli/spec/repo-structure-cleanup-plan.md",
+  "title": "SpectrumCore repo structure cleanup + restructure",
+  "status": "active",
+  "createdAt": "2026-06-26",
+  "updatedAt": "2026-06-26",
+  "decisions": [
+    { "id": "DC1", "text": "Scope = FULL restructure: study the tree, then move/rename source into a unified layout (separating our source from third-party/research/generated), plus hygiene + artifact consolidation. The concrete target layout + old->new move map is produced in C2.1 and APPROVED by the owner before any move (C3)." },
+    { "id": "DC2", "text": "Build caches stay in place (gitignored) -- NOT deleted/relocated by this plan. Add a clean.ps1 that lists + (on request) removes the regenerable caches (conan lib/b ~9.5G, lib/build ~6.8G, lib/vendor ~2.0G, cli/tmp). ~16 GB reclaimable on demand." },
+    { "id": "DC3", "text": "AGGRESSIVE research trim (corrected premise: only ~21 MB of lib/audacity is TRACKED; the ~223 MB master/build is already gitignored). UNTRACK all research rasters going forward -- git rm --cached + .gitignore the ffmpeg reference BMPs (regenerable via generate-ffmpeg-reference-packs.ps1) AND the Audacity PNG captures (manual / not regenerable -> archive externally before untracking; preserve local copies, do NOT delete from disk). KEEP tracked: the small comparison docs (gate-consolidation, backend-research-decision, R5A baseline), manifests/jsonl/sha, and the generate scripts. NOTE: untracking stops future growth but does NOT shrink existing git history; a true history purge (filter-repo/BFG + force-push) is a SEPARATE destructive step requiring explicit owner consent -- out of scope here." },
+    { "id": "DC4", "text": "Safety: every structural move step must keep the build + acceptance green -- run-parity-tests.ps1 -Suite all (+ the uos smoke + worker build) green AFTER each step; small batches; per-step atomic commits prefixed with the step id so any breakage is bisectable; NO push; pause at phase boundaries for review." },
+    { "id": "DC5", "text": "Reproducible-import scripts (extract-au3-reference.ps1, extract-uos-bindings.ps1) and their outputs (cli/spec/au3-reference, lib/uos) move together and keep working after the restructure." },
+    { "id": "DC6", "text": "This cleanup runs BEFORE the Spectrogram UI plan (Plan B) execution, by owner request." },
+    { "id": "DC7", "text": "Cross-platform-ready layout (macOS/Linux later): platform-specific binaries live under per-platform subdirs (e.g. bindings/uos/win64, .../linux-x86_64, .../macos-arm64); build/harness entry points are not assumed Windows-only -- the scripts/ layout leaves room for .sh / fpmake / lazbuild alongside the current .bat/.ps1; no OS-specific assumptions are baked into directory names; OS-specific toolchain paths (e.g. msys64/MinGW) come from config/env, not hardcoded layout. Cross-platform BUILD implementation stays out of scope (dev remains Windows x64); only the STRUCTURE anticipates other OSes so adding them later is non-disruptive." }
+  ],
+  "steps": [
+    {
+      "id": "C0.1",
+      "phase": 0,
+      "title": "Plan & ledger",
+      "status": "done",
+      "dependsOn": [],
+      "artifacts": ["cli/spec/repo-structure-cleanup-plan.md", "cli/spec/repo-structure-cleanup-progress.json"],
+      "verify": "ledger JSON parses; dependsOn DAG acyclic; plan + ledger committed",
+      "startedAt": "2026-06-26T00:00:00Z",
+      "finishedAt": "2026-06-26T00:00:00Z",
+      "blockedReason": null,
+      "evidence": [
+        "Authored after an initial audit: lib/ = 19G dominated by gitignored caches (lib/b conan 9.5G, lib/build 6.8G, lib/vendor 2.0G) + cli/tmp 207M; tracked project is small (cli/{core,spec,tests,scripts}+apps; lib/{src,uos,patches,tests}). lib/audacity = 349M on disk but only ~21M TRACKED (~20.6M ffmpeg reference BMP + ~0.6M Audacity PNG + ~0.8M docs/manifests); the 223M master/build is gitignored. Junk tracked: lib/tmp_dumpbin_*.bat, lib/build_audacity.bat_ (lib/a.exe is *.exe -> ignored). lib root has scattered build/run scripts.",
+        "Decisions DC1 (full restructure), DC2 (caches stay + clean.ps1), DC3 (research as-is) locked. DAG acyclic.",
+        "Committed as C0.1 (single commit, no push)."
+      ]
+    },
+    {
+      "id": "C1.1",
+      "phase": 1,
+      "title": "Full inventory",
+      "status": "not-started",
+      "dependsOn": ["C0.1"],
+      "artifacts": ["cli/spec/repo-inventory.md"],
+      "verify": "every top-level entry + lib/* + cli/* classified (source / generated-cache / research / script / junk) with size + tracked status; inventory doc committed",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C2.1",
+      "phase": 2,
+      "title": "Target structure proposal + move map (approval gate)",
+      "status": "not-started",
+      "dependsOn": ["C1.1"],
+      "artifacts": ["cli/spec/repo-structure-target.md"],
+      "verify": "proposed unified layout (cross-platform-ready per DC7: per-platform binary subdirs, OS-neutral names, room for non-Windows build entry points) + complete old->new move map + .gitignore consolidation + clean.ps1 design documented; PAUSE for owner approval before C3",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C3.1",
+      "phase": 3,
+      "title": "Hygiene: remove junk + untrack research rasters + clean.ps1 + .gitignore",
+      "status": "not-started",
+      "dependsOn": ["C2.1"],
+      "artifacts": ["cli/scripts/clean.ps1 (or scripts/clean.ps1)", ".gitignore", "lib/.gitignore"],
+      "verify": "tracked junk removed (lib/tmp_dumpbin_*.bat, lib/build_audacity.bat_); DC3 aggressive trim: archive the manual Audacity PNGs, then git rm --cached + gitignore all research rasters (ffmpeg BMP + Audacity PNG), keeping docs/manifests/jsonl + generate scripts (local files preserved; no history rewrite); clean.ps1 lists the regenerable caches (dry-run); .gitignore consolidated/correct; run-parity-tests.ps1 -Suite all green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C3.2",
+      "phase": 3,
+      "title": "Organize build/run scripts",
+      "status": "not-started",
+      "dependsOn": ["C3.1"],
+      "artifacts": ["scripts/ (or lib/scripts, per approved C2 map)"],
+      "verify": "scattered lib/*.bat + lib/*.ps1 collected into the approved scripts location; references fixed; builds run via the moved scripts; -Suite all green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C3.3",
+      "phase": 3,
+      "title": "Move source: bindings + core (batch 1, per C2 map)",
+      "status": "not-started",
+      "dependsOn": ["C3.2"],
+      "artifacts": ["(per approved C2 map)"],
+      "verify": "bindings (lib/src, lib/uos) + compute core relocated; -Fu/-Fl/{$I}/cfg paths fixed; -Suite all + uos smoke + worker build green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C3.4",
+      "phase": 3,
+      "title": "Move source: apps + tests + spec + research (batch 2, per C2 map)",
+      "status": "not-started",
+      "dependsOn": ["C3.3"],
+      "artifacts": ["(per approved C2 map)"],
+      "verify": "apps (one-shot/worker/probes), tests+fixtures+golden, spec (plans/contracts/au3-reference), research relocated; harness paths fixed; -Suite all green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "C4.1",
+      "phase": 4,
+      "title": "Finalize: single fpc cfg + README structure + gate + status=complete",
+      "status": "not-started",
+      "dependsOn": ["C3.4"],
+      "artifacts": ["README.md", "fpc-x64.cfg", "cli/spec/repo-structure-cleanup-progress.json"],
+      "verify": "duplicate fpc cfg resolved; README documents the final structure; gate-consolidation note added; run-parity-tests.ps1 -Suite all green; working tree clean (except known non-plan items); plan status set complete",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    }
+  ],
+  "log": [
+    { "ts": "2026-06-26T00:00:00Z", "step": "C0.1", "event": "done", "note": "Repo-structure cleanup plan + ledger created after an audit (19G working tree; ~16G gitignored build caches; small tracked project + 349M research). Owner decisions: full restructure (DC1), caches stay + clean.ps1 (DC2), research as-is (DC3). Runs before the UI plan. C2.1 produces the concrete target layout for approval before any move." }
+  ]
+}
