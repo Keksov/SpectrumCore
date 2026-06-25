@@ -29,10 +29,18 @@
       "sha256": "371da107618181bb04811a9d63bd0aed6725f7abb958dbf95f15e1a3eb6d3cca"
     },
     {
+      "file": "FFT.cpp",
+      "sourcePath": "libraries/lib-fft/FFT.cpp",
+      "role": "ported",
+      "note": "Gaussian(a=2.5/3.5/4.5) window formulas (B4.2)",
+      "bytes": 19799,
+      "sha256": "f7465279bec276ca9368a5491af742637c87233c312da30eae508fa53c62b2de"
+    },
+    {
       "file": "FFT.h",
       "sourcePath": "libraries/lib-fft/FFT.h",
       "role": "reference",
-      "note": "WindowFunc / RealFFT / PowerSpectrum conventions (B2)",
+      "note": "WindowFunc / RealFFT / PowerSpectrum conventions (B2/B4)",
       "bytes": 4687,
       "sha256": "a110e491d7688a97e80f755554007f1a8057bc1e4b0b22f8f4bad8907c750900"
     },

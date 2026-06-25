@@ -31,7 +31,11 @@ type
     awfParzen,
     awfPoisson,
     awfBohman,
-    awfKaiser
+    awfKaiser,
+    { Audacity Gaussian(a) windows (ported from AU3 FFT.cpp) -- parity B4.2 }
+    awfGaussian25,
+    awfGaussian35,
+    awfGaussian45
   );
 
   TAnalysisDataMode = (
@@ -193,6 +197,9 @@ begin
     awfPoisson:  Result := 'poisson';
     awfBohman:   Result := 'bohman';
     awfKaiser:   Result := 'kaiser';
+    awfGaussian25: Result := 'gauss25';
+    awfGaussian35: Result := 'gauss35';
+    awfGaussian45: Result := 'gauss45';
   else
     Result := 'hann';
   end;
@@ -263,6 +270,9 @@ begin
   if LowerValue = 'poisson' then Exit(awfPoisson);
   if LowerValue = 'bohman' then Exit(awfBohman);
   if LowerValue = 'kaiser' then Exit(awfKaiser);
+  if (LowerValue = 'gauss25') or (LowerValue = 'gaussian25') then Exit(awfGaussian25);
+  if (LowerValue = 'gauss35') or (LowerValue = 'gaussian35') then Exit(awfGaussian35);
+  if (LowerValue = 'gauss45') or (LowerValue = 'gaussian45') then Exit(awfGaussian45);
   raise Exception.CreateFmt('unsupported win_func: %s', [AValue]);
 end;
 
@@ -505,6 +515,29 @@ begin
     awfGauss:
       for Index := 0 to N - 1 do
         AWindow[Index] := Exp(-0.5 * Sqr((Index - (NM1 div 2)) / (0.4 * NM1 / 2.0)));
+
+    { Audacity Gaussian(a): w[i] = exp(-2a^2 * (0.25 + (i/N)^2 - i/N)); center = 1.
+      Ported verbatim from AU3 FFT.cpp (cli/spec/au3-reference/FFT.cpp). }
+    awfGaussian25:
+      for Index := 0 to N - 1 do
+      begin
+        M := Index / N;
+        AWindow[Index] := Exp((-2.0 * 2.5 * 2.5) * (0.25 + (M * M) - M));
+      end;
+
+    awfGaussian35:
+      for Index := 0 to N - 1 do
+      begin
+        M := Index / N;
+        AWindow[Index] := Exp((-2.0 * 3.5 * 3.5) * (0.25 + (M * M) - M));
+      end;
+
+    awfGaussian45:
+      for Index := 0 to N - 1 do
+      begin
+        M := Index / N;
+        AWindow[Index] := Exp((-2.0 * 4.5 * 4.5) * (0.25 + (M * M) - M));
+      end;
 
     awfTukey:
       begin

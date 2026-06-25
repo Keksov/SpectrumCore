@@ -31,7 +31,8 @@ $Files = @(
     [ordered]@{ src = 'libraries/lib-screen-geometry/NumberScale.h';                    role = 'ported';    note = 'mel/bark/erb/period closed-form math (B1)' },
     [ordered]@{ src = 'libraries/lib-fft/Spectrum.cpp';                                 role = 'ported';    note = 'Pitch (EAC) autocorrelation algorithm (B2)' },
     [ordered]@{ src = 'libraries/lib-fft/Spectrum.h';                                   role = 'reference'; note = 'ComputeSpectrum signature (B2)' },
-    [ordered]@{ src = 'libraries/lib-fft/FFT.h';                                        role = 'reference'; note = 'WindowFunc / RealFFT / PowerSpectrum conventions (B2)' },
+    [ordered]@{ src = 'libraries/lib-fft/FFT.cpp';                                      role = 'ported';    note = 'Gaussian(a=2.5/3.5/4.5) window formulas (B4.2)' },
+    [ordered]@{ src = 'libraries/lib-fft/FFT.h';                                        role = 'reference'; note = 'WindowFunc / RealFFT / PowerSpectrum conventions (B2/B4)' },
     [ordered]@{ src = 'libraries/lib-wave-track-settings/SpectrogramSettings.h';        role = 'reference'; note = 'parameter model: scaleType / algorithm / zeroPaddingFactor (B1/B2/B3)' }
 )
 

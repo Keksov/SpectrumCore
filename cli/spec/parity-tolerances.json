@@ -10,6 +10,8 @@
   "structural": {
     "peakFreqHzTol": 25.0,
     "note": "Structural features (dominant-peak frequency, peak track, intensity ordering) are compared within tolerance, never pixel-exact (D6). peakFreqHzTol ~= one FFT bin at window 2048 / 44.1 kHz.",
+    "audacityWindowSet": "Audacity's 10 spectrogram windows are all reachable: Rectangular->rect, Bartlett->bartlett, Hamming->hamming, Hann->hann, Blackman->blackman, Blackman-Harris->bharris, Welch->welch, and Gaussian(a=2.5/3.5/4.5)->gauss25/gauss35/gauss45 (ported from AU3 FFT.cpp in B4.2). No window gap remains.",
+    "audacityParityFeatures": "Audacity-parity additions (plan audacity-parity-plan.md): frequency scales mel/bark/erb/period (B1, NumberScale), Pitch (EAC) data mode (B2, Spectrum.cpp on FFTW), zero-padding factor (B3), Gaussian windows (B4.2). Gated by golden regression + closed-form/synthetic unit tests; structural vs Audacity captures non-blocking (no captures generated; correctness from formula/synthetic ground truth).",
     "references": {
       "ffmpeg": "lib/audacity/master/research/ffmpeg/<fixture>/showspectrum-fullframe-{magnitude,phase,uphase}.bmp -- BMP-only; the local ffmpeg rejects overlap on showspectrumpic, so showspectrum:slide=fullframe is used. Present for the 7 R5A fixtures at default params only.",
       "audacity": "lib/audacity/master/research/audacity/<fixture>/ captures (R5A parity baseline).",

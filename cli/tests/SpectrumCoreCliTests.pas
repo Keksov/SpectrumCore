@@ -96,6 +96,7 @@ var
   Cfg: TSpectrumAnalysisConfig;
   Cfg2: TSpectrumAnalysisConfig;
   LinV, SqrtV, CbrtV: Double;
+  Gq25, Gq45: Double;
   Win: array of Single;
   BinStart, BinCount: Integer;
   ShaStr: string;
@@ -234,6 +235,18 @@ begin
   BuildAnalysisWindowLut(awfDolph, 2048, Win);
   Check(WinSymmetric(Win), 'dolph symmetric');
   CheckNear(1.0, Win[1023], 1e-2, 'dolph center normalized ~1.0');
+
+  { B4.2 Audacity Gaussian(a) windows (periodic i/N form, centre at N/2 = 1.0; the a
+    parameter controls width -- larger a => narrower). Ported from AU3 FFT.cpp. }
+  BuildAnalysisWindowLut(awfGaussian25, 2048, Win);
+  CheckNear(1.0, Win[1024], 1e-3, 'gauss25 centre ~1.0');
+  Check(Win[0] < 0.1, 'gauss25 endpoint small');
+  Gq25 := Win[512];
+  BuildAnalysisWindowLut(awfGaussian45, 2048, Win);
+  CheckNear(1.0, Win[1024], 1e-3, 'gauss45 centre ~1.0');
+  Gq45 := Win[512];
+  Check(Gq45 < Gq25, 'gauss45 narrower than gauss25 (a controls width)');
+  Check(AnalysisWindowFuncName(ParseAnalysisWindowFunc('gauss35')) = 'gauss35', 'win_func gauss35 name/parse round-trip');
 
   { S2.3 start/stop frequency clamp (closed form) + saturation clamp }
   Cfg2 := DefaultSpectrumAnalysisConfig;

@@ -73,7 +73,7 @@ begin
   WriteLn('  --win_func <w>     Window function: hann, hamming, blackman, rect, bartlett,');
   WriteLn('                      welch, flattop, bharris, bnuttall, bhann, sine, nuttall,');
   WriteLn('                      lanczos, gauss, tukey, dolph, cauchy, parzen, poisson,');
-  WriteLn('                      bohman, kaiser  (default: hann)');
+  WriteLn('                      bohman, kaiser, gauss25, gauss35, gauss45  (default: hann)');
   WriteLn('  --data    <d>       Data: magnitude | phase | uphase | reassign | pitch  (default: magnitude)');
   WriteLn('  --fscale  <f>       Frequency axis: lin | log | mel | bark | erb | period  (default: lin)');
   WriteLn('  --mode    <m>       Channel mode: combined (one plane from --channel) | separate (all channels)  (default: combined)');

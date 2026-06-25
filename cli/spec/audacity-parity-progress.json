@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-25T09:35:19Z",
+  "updatedAt": "2026-06-25T09:42:05Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -174,14 +174,19 @@
       "id": "B4.2",
       "phase": 4,
       "title": "Window-set parity vs Audacity + structural tolerances/refs",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B4.1"],
-      "artifacts": ["cli/spec/parity-tolerances.json", "cli/core/SpectrumCoreAnalysisConfig.pas"],
+      "artifacts": ["cli/spec/parity-tolerances.json", "cli/core/SpectrumCoreAnalysisConfig.pas", "cli/scripts/extract-au3-reference.ps1", "cli/spec/au3-reference/FFT.cpp"],
       "verify": "Audacity window set (incl. Gaussian sigmas) reconciled against the 21 windows (add or document gaps); parity-tolerances.json structural references updated for the new features",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-25T09:36:00Z",
+      "finishedAt": "2026-06-25T09:42:05Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Reconciled Audacity's 10 spectrogram windows against our set: 7 mapped directly (Rectangular/Bartlett/Hamming/Hann/Blackman/Blackman-Harris/Welch); the gap was the 3 Gaussian(a) variants -> IMPLEMENTED awfGaussian25/35/45 (names gauss25/35/45) ported verbatim from AU3 FFT.cpp: w[i]=exp(-2a^2*(0.25+(i/N)^2-i/N)), centre=1. No window gap remains.",
+        "FFT.cpp added to extract-au3-reference.ps1 (provenance, role=ported); MANIFEST now 6 files.",
+        "Unit (115/115): gauss25/gauss45 centre ~1.0, gauss25 endpoint small, gauss45 narrower than gauss25 (a controls width), gauss35 name/parse round-trip. Golden 55/55 (+m-mt-gauss35).",
+        "parity-tolerances.json structural section updated: audacityWindowSet mapping + audacityParityFeatures (mel/bark/erb/period, Pitch EAC, zero-padding, Gaussian) gated by golden + closed-form/synthetic, structural vs Audacity non-blocking."
+      ]
     },
     {
       "id": "B4.3",
@@ -206,6 +211,7 @@
     { "ts": "2026-06-24T22:30:59Z", "step": "B2.2", "event": "done", "note": "admPitchEAC end-to-end: FEacData store in TFftwAnalysis (TPitchEac per frame); one-shot --data pitch + worker data=pitch auto via ParseAnalysisDataMode. golden 48/48 (+2 pitch), contract 22/22 (+ worker pitch dominant-peak). Structural vs Audacity non-blocking. Phase 2 complete." },
     { "ts": "2026-06-25T06:31:30Z", "step": "B3.1", "event": "done", "note": "Zero-padding in TFftwAnalysis: FFftLength = WindowSize*factor (EAC->1), centered windowed frame, FSpectrumSize/BinHz from FFftLength, reassignment multiplier/centering updated. Config ZeroPaddingFactor (default 1). Unit: x2 -> 2048 FFT / 1025 bins / peak preserved. Default byte-identical (golden 48/48, contract 22/22, stream==batch 0)." },
     { "ts": "2026-06-25T06:36:48Z", "step": "B3.2", "event": "done", "note": "one-shot --zero-padding + worker zeroPaddingFactor; ApplyConfiguredFrequencyBounds uses FftLength; open-analysis response gains fftLength/zeroPaddingFactor (additive). golden 49/49 (+m-mt-zpad2), contract 24/24 (worker pad2 -> fftLength 4096, binCount 2049). Phase 3 complete." },
-    { "ts": "2026-06-25T09:35:19Z", "step": "B4.1", "event": "done", "note": "Golden matrix breadth: +5 cases (m-mt-fmel/fbark/pitch, m-sine440-zpad4, m-chirp-fmel-zpad2 incl. scale+padding interaction). -Suite golden 54/54." }
+    { "ts": "2026-06-25T09:35:19Z", "step": "B4.1", "event": "done", "note": "Golden matrix breadth: +5 cases (m-mt-fmel/fbark/pitch, m-sine440-zpad4, m-chirp-fmel-zpad2 incl. scale+padding interaction). -Suite golden 54/54." },
+    { "ts": "2026-06-25T09:42:05Z", "step": "B4.2", "event": "done", "note": "Window-set parity: implemented the 3 Audacity Gaussian(a) windows (gauss25/35/45) ported from AU3 FFT.cpp (FFT.cpp added to provenance). All 10 Audacity windows reachable; no gap. unit 115/115, golden 55/55 (+m-mt-gauss35). parity-tolerances.json structural refs updated." }
   ]
 }
