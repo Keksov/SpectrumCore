@@ -5,7 +5,7 @@
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
   "status": "active",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-24T22:30:59Z",
+  "updatedAt": "2026-06-25T06:31:30Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -123,14 +123,19 @@
       "id": "B3.1",
       "phase": 3,
       "title": "Zero-padding factor in the analysis core + config + unit",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B0.2"],
-      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/tests/SpectrumCoreCliTests.pas"],
+      "artifacts": ["cli/core/SpectrumCoreAnalysisConfig.pas", "cli/core/SpectrumCoreFftwAnalysis.pas", "cli/tests/SpectrumCoreCliTests.pas", "cli/tests/SpectrumCoreStreamTests.pas"],
       "verify": "FFTLength = windowSize x zeroPaddingFactor (EAC -> 1); windowed frame zero-padded before FFT; unit test: padding factor 2/4 -> denser/interpolated bins with peak preserved",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-25T06:00:00Z",
+      "finishedAt": "2026-06-25T06:31:30Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "Config gains ZeroPaddingFactor (default 1). TFftwAnalysis computes FFftLength = WindowSize * factor (forced to WindowSize for admPitchEAC, per AU3); FSpectrumSize/BinHz derive from FFftLength; the FWindowSize windowed samples are centered (PadLeft = (FFftLength-FWindowSize)/2) in a zeroed FFT buffer; reassignment writes are centered and its frequency-correction multiplier uses FFftLength. Magnitude normalization stays /WindowSize (energy is in the window).",
+        "Unit (FFTW stream tests): zero-pad x2 doubles FFT length (1024->2048), bin count = 2N-1 (513->1025), dominant peak preserved (430.7 Hz at x1 and x2). Config unit: default ZeroPaddingFactor == 1.",
+        "Default (pad=1) is byte-identical to before: -Suite golden 48/48, -Suite contract 22/22, streaming==batch max diff 0; -Suite unit 110/110 + stream 13/13.",
+        "NOTE: the streaming STFT path does not implement zero-padding (used only for the memory probe + default-pad equivalence); zero-padding applies to the batch analysis used by one-shot + worker."
+      ]
     },
     {
       "id": "B3.2",
@@ -191,6 +196,7 @@
     { "ts": "2026-06-24T21:48:41Z", "step": "B1.1", "event": "done", "note": "SpectrumCoreNumberScale.pas: mel/bark/erb/period (+lin/log) ported verbatim from au3-reference/NumberScale.h; 17 closed-form unit asserts (anchors/monotonicity/round-trips/position<->value). -Suite unit 109/109." },
     { "ts": "2026-06-24T21:54:20Z", "step": "B1.2", "event": "done", "note": "mel/bark/erb/period wired into ProjectedFrequencyHz via NumberScale (lin/log unchanged); one-shot + worker fscale auto-supported. golden 46/46 (+4 chirp scale cases), contract 20/20 (+ worker fscale=mel check). Phase 1 complete." },
     { "ts": "2026-06-24T22:23:48Z", "step": "B2.1", "event": "done", "note": "TPitchEac: EAC ported from AU3 Spectrum.cpp onto FFTW (single FFT, one r2c plan; cube-root power -> 2nd FFT -> Tolonen-Karjalainen pruning -> reverse/scale). Synthetic: sine440 + multitone -> pitch peak 441.0 Hz. -Suite unit 3/3 (stream 9/9, +2 EAC)." },
-    { "ts": "2026-06-24T22:30:59Z", "step": "B2.2", "event": "done", "note": "admPitchEAC end-to-end: FEacData store in TFftwAnalysis (TPitchEac per frame); one-shot --data pitch + worker data=pitch auto via ParseAnalysisDataMode. golden 48/48 (+2 pitch), contract 22/22 (+ worker pitch dominant-peak). Structural vs Audacity non-blocking. Phase 2 complete." }
+    { "ts": "2026-06-24T22:30:59Z", "step": "B2.2", "event": "done", "note": "admPitchEAC end-to-end: FEacData store in TFftwAnalysis (TPitchEac per frame); one-shot --data pitch + worker data=pitch auto via ParseAnalysisDataMode. golden 48/48 (+2 pitch), contract 22/22 (+ worker pitch dominant-peak). Structural vs Audacity non-blocking. Phase 2 complete." },
+    { "ts": "2026-06-25T06:31:30Z", "step": "B3.1", "event": "done", "note": "Zero-padding in TFftwAnalysis: FFftLength = WindowSize*factor (EAC->1), centered windowed frame, FSpectrumSize/BinHz from FFftLength, reassignment multiplier/centering updated. Config ZeroPaddingFactor (default 1). Unit: x2 -> 2048 FFT / 1025 bins / peak preserved. Default byte-identical (golden 48/48, contract 22/22, stream==batch 0)." }
   ]
 }

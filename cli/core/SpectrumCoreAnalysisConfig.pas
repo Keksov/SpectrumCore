@@ -75,6 +75,7 @@ type
     WindowSize: Integer;
     HopSize: Integer;
     Overlap: Double;
+    ZeroPaddingFactor: Integer;   { FFT length = WindowSize * factor (Audacity zero-padding); 1 = none }
     ChannelIdx: Integer;
     WindowFunc: TAnalysisWindowFunc;
     DataMode: TAnalysisDataMode;
@@ -152,6 +153,7 @@ begin
   Result.WindowSize := DEFAULT_WINDOW_SIZE;
   Result.HopSize := 0;
   Result.Overlap := DEFAULT_OVERLAP;
+  Result.ZeroPaddingFactor := 1;
   Result.ChannelIdx := 0;
   Result.WindowFunc := awfHann;
   Result.DataMode := admMagnitude;

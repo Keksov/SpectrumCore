@@ -71,6 +71,8 @@ type
     FSampleCount: Int64;
     FFrameCount: Integer;
     FSpectrumSize: Integer;
+    FFftLength: Integer;       { = WindowSize * effective zero-padding factor }
+    FZeroPad: Integer;
     FDurationSec: Single;
     FMagnitudeData: PSingle;
     FReassignedMagnitudeData: PSingle;
@@ -119,6 +121,7 @@ type
     property SampleCount: Int64 read FSampleCount;
     property FrameCount: Integer read FFrameCount;
     property SpectrumSize: Integer read FSpectrumSize;
+    property FftLength: Integer read FFftLength;
     property DurationSec: Single read FDurationSec;
     property Config: TSpectrumAnalysisConfig read FConfig;
   end;
@@ -332,6 +335,7 @@ var
   Epsilon: Double;
   Eac: TPitchEac;
   EacDest: PSingle;
+  PadLeft: Integer;
 begin
   inherited Create;
 
@@ -346,7 +350,15 @@ begin
   FWindowSize := FConfig.WindowSize;
   FHopSize := FConfig.HopSize;
   FChannelIdx := FConfig.ChannelIdx;
-  FSpectrumSize := (FWindowSize div 2) + 1;
+  FZeroPad := FConfig.ZeroPaddingFactor;
+  if FZeroPad < 1 then FZeroPad := 1;
+  { Audacity forces zero-padding off for the Pitch(EAC) algorithm (it operates on the
+    window directly); reassignment + standard STFT honour the factor. }
+  if FConfig.DataMode = admPitchEAC then
+    FFftLength := FWindowSize
+  else
+    FFftLength := FWindowSize * FZeroPad;
+  FSpectrumSize := (FFftLength div 2) + 1;
   FMagnitudeData := nil;
   FReassignedMagnitudeData := nil;
   FPhaseData := nil;
@@ -405,20 +417,26 @@ begin
     end;
     Epsilon := 1e-16;
 
-    InMem := FftwfAlloc(FWindowSize * SizeOf(Single));
+    InMem := FftwfAlloc(FFftLength * SizeOf(Single));
     OutMem := FftwfAlloc(FSpectrumSize * SizeOf(TFftwfComplex));
     InBuf := PSingle(InMem);
     OutBuf := PFftwfComplex(OutMem);
 
-    Plan := fftwf_plan_dft_r2c_1d(FWindowSize, InBuf, OutBuf, FFTWF_ESTIMATE);
+    Plan := fftwf_plan_dft_r2c_1d(FFftLength, InBuf, OutBuf, FFTWF_ESTIMATE);
     if Plan = nil then
       raise Exception.Create('FFTW analysis: failed to create r2c plan');
+
+    { Zero-padding: the windowed FWindowSize samples sit centered inside the
+      FFftLength FFT buffer; the padding stays zero (written once here, never
+      overwritten by the per-frame window region). }
+    PadLeft := (FFftLength - FWindowSize) div 2;
+    FillChar(InBuf^, FFftLength * SizeOf(Single), 0);
 
     FrameOffset := 0;
     for FrameIdx := 0 to FFrameCount - 1 do
     begin
       for Index := 0 to FWindowSize - 1 do
-        InBuf[Index] := Samples[FrameOffset + Index] * Window[Index];
+        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
 
       fftwf_execute(Plan);
 
@@ -454,12 +472,12 @@ begin
       if ReassignmentMode then
       begin
         for Index := 0 to FWindowSize - 1 do
-          InBuf[Index] := Samples[FrameOffset + Index] * DerivativeWindow[Index];
+          InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * DerivativeWindow[Index];
         fftwf_execute(Plan);
         Move(OutBuf^, DerivativeBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
 
         for Index := 0 to FWindowSize - 1 do
-          InBuf[Index] := Samples[FrameOffset + Index] * TimeWindow[Index];
+          InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * TimeWindow[Index];
         fftwf_execute(Plan);
         Move(OutBuf^, TimeBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
 
@@ -479,7 +497,7 @@ begin
             NumIm := 0.0
           else
             NumIm := DerivativeBins[BinIdx].Im;
-          FreqCorrection := -(FWindowSize / (2.0 * Pi)) *
+          FreqCorrection := -(FFftLength / (2.0 * Pi)) *
             ((-NumRe * DenomIm + NumIm * DenomRe) / Power);
           CorrectedBin := Floor(BinIdx + FreqCorrection + 0.5);
           if (CorrectedBin < 0) or (CorrectedBin >= FSpectrumSize) then
@@ -592,7 +610,7 @@ end;
 
 function TFftwAnalysis.BinHz(ABinIndex: Integer): Single;
 begin
-  Result := ABinIndex * (FSampleRate / FWindowSize);
+  Result := ABinIndex * (FSampleRate / FFftLength);
 end;
 
 function TFftwAnalysis.DataValueAt(AFrameIndex, ABinIndex: Integer): Single;

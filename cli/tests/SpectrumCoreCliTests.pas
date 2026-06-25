@@ -125,6 +125,7 @@ begin
   Check(Cfg.WindowSize = 2048, 'default window size == 2048');
   Check(Abs(Cfg.Gain - 1.0) < 1e-9, 'default gain == 1.0');
   Check(Abs(Cfg.DynamicRangeDb - 120.0) < 1e-9, 'default drange == 120 dB');
+  Check(Cfg.ZeroPaddingFactor = 1, 'default zero-padding factor == 1');
 
   { name/parse round-trips }
   Check(AnalysisWindowFuncName(Cfg.WindowFunc) = 'hann', 'default window func name == hann');

@@ -36,6 +36,23 @@ end;
 { EAC peak: build a windowSize frame from the given tones, run the EAC core, and
   return the mapped frequency of the dominant peak within a sane pitch band. Index
   j maps to lag L = half-1-j, frequency = sampleRate / L. }
+function PeakMagFreqHz(A: TFftwAnalysis; AFrame: Integer): Double;
+var
+  i, bestI: Integer;
+  bestV, m: Double;
+begin
+  bestI := 0; bestV := -1.0;
+  for i := 0 to A.SpectrumSize - 1 do
+  begin
+    m := A.MagnitudeAt(AFrame, i);
+    if m > bestV then begin bestV := m; bestI := i; end;
+  end;
+  Result := A.BinHz(bestI);
+end;
+
+{ EAC peak: build a windowSize frame from the given tones, run the EAC core, and
+  return the mapped frequency of the dominant peak within a sane pitch band. Index
+  j maps to lag L = half-1-j, frequency = sampleRate / L. }
 function EacPeakFreqHz(const AFreqs: array of Double; AWindowSize: Integer;
   ASampleRate: Double): Double;
 var
@@ -82,6 +99,9 @@ var
   k, b: Integer;
   d, MaxMag, MaxPhase, MaxUph, MaxTime: Double;
   EacSine, EacMulti: Double;
+  ZpCfg: TSpectrumAnalysisConfig;
+  ZpA1, ZpA2: TFftwAnalysis;
+  ZpHz1, ZpHz2: Double;
 begin
   if ParamCount < 1 then
   begin
@@ -157,6 +177,32 @@ begin
   EacMulti := EacPeakFreqHz([440.0, 880.0, 1760.0], 2048, 44100.0);
   Check(Abs(EacMulti - 440.0) <= 20.0,
     Format('eac multitone 440/880/1760 -> fundamental %.1f Hz (~440)', [EacMulti]));
+
+  { B3.1 zero-padding: factor 2 doubles the FFT length and (almost) the bin count,
+    halving bin spacing, while the dominant peak frequency is preserved (the spectrum
+    is interpolated, not moved). }
+  ZpCfg := DefaultSpectrumAnalysisConfig;
+  ZpCfg.InputPath := Path;
+  ZpCfg.WindowSize := 1024;
+  ZpCfg.HopSize := 512;
+  ZpCfg.ChannelIdx := 0;
+  ZpCfg.ZeroPaddingFactor := 1;
+  ZpA1 := TFftwAnalysis.Create(ZpCfg);
+  ZpCfg.ZeroPaddingFactor := 2;
+  ZpA2 := TFftwAnalysis.Create(ZpCfg);
+  try
+    Check(ZpA2.FftLength = 2 * ZpA1.FftLength,
+      Format('zero-pad x2 doubles FFT length (%d -> %d)', [ZpA1.FftLength, ZpA2.FftLength]));
+    Check(ZpA2.SpectrumSize = (2 * ZpA1.SpectrumSize) - 1,
+      Format('zero-pad x2 bin count = 2N-1 (%d -> %d)', [ZpA1.SpectrumSize, ZpA2.SpectrumSize]));
+    ZpHz1 := PeakMagFreqHz(ZpA1, ZpA1.FrameCount div 2);
+    ZpHz2 := PeakMagFreqHz(ZpA2, ZpA2.FrameCount div 2);
+    Check(Abs(ZpHz1 - 440.0) <= 25.0, Format('zero-pad x1 peak %.1f Hz (~440)', [ZpHz1]));
+    Check(Abs(ZpHz2 - 440.0) <= 25.0, Format('zero-pad x2 peak %.1f Hz (~440, preserved)', [ZpHz2]));
+  finally
+    ZpA2.Free;
+    ZpA1.Free;
+  end;
 
   WriteLn('');
   WriteLn(Format('streaming tests: %d/%d passed', [Total - Failures, Total]));
