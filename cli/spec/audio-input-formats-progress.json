@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "plan": "audio-input-formats-plan",
+  "planDoc": "cli/spec/audio-input-formats-plan.md",
+  "title": "SpectrumCore audio input formats (flac/ogg/mp3/opus via uos)",
+  "status": "active",
+  "createdAt": "2026-06-25",
+  "updatedAt": "2026-06-25",
+  "decisions": [
+    { "id": "DF1", "text": "Decode in the backend (SpectrumCore) using uos uos_File2Buffer -> float PCM. WAV stays on the existing dependency-free SpectrumCoreWavReader (deterministic, no libs). Format dispatch by file extension: .wav -> own reader; .flac/.ogg/.mp3/.opus -> uos decoder." },
+    { "id": "DF2", "text": "Formats: flac + ogg + mp3 + opus. uos routes flac/ogg/wav via libsndfile, mp3 via libmpg123, opus via libopusfile. All required Windows-64 DLLs are already vendored in-repo (GnauralCore/cli/vendor/uos/examples/lib/Windows/64bit: LibSndFile-64/LibMpg123-64/LibOpusFile-64; plus clean win64 sndfile/mpg123/opus from SpectrumCore's Audacity build) -- no external download. uos_loadlib points at the vendored DLLs." },
+    { "id": "DF3", "text": "Determinism: flac is lossless -> unit asserts flac-decoded PCM == the WAV equivalent (exact within tolerance). ogg/mp3/opus are lossy -> smoke (decodes; sane frame count/rate) + structural (dominant peak ~ expected) only. Parity goldens stay WAV; lossy formats are never golden-locked bit-exactly." },
+    { "id": "DF4", "text": "Licensing: uos is modifiedLGPL; libsndfile/mpg123/opus are LGPL -> GPL-compatible. Vendored binary provenance recorded; uos source build access recorded reproducibly (DF6)." },
+    { "id": "DF5", "text": "Dev-only runtime for now: the decoder DLLs sit beside the exe in dev; packaging/distribution deferred (matches the UI plan DU3). The build links uos source; runtime loads the 3 DLLs via uos_loadlib." },
+    { "id": "DF6", "text": "Process: plan doc + JSON ledger; per-step atomic commits prefixed with the step id; NO push; pause at phase boundaries for review." },
+    { "id": "DF7", "text": "This is a prerequisite that simplifies the Spectrogram UI plan U1.2: the one-shot CLI and the worker read flac/ogg/mp3/opus directly, so no server-side WAV conversion is needed." }
+  ],
+  "steps": [
+    {
+      "id": "F0.1",
+      "phase": 0,
+      "title": "Plan & ledger",
+      "status": "done",
+      "dependsOn": [],
+      "artifacts": ["cli/spec/audio-input-formats-plan.md", "cli/spec/audio-input-formats-progress.json"],
+      "verify": "ledger JSON parses; dependsOn DAG acyclic; plan + ledger committed",
+      "startedAt": "2026-06-25T00:00:00Z",
+      "finishedAt": "2026-06-25T00:00:00Z",
+      "blockedReason": null,
+      "evidence": [
+        "Investigation: uos (GnauralCore/cli/vendor/uos) decodes flac/ogg/wav (libsndfile), mp3 (libmpg123), opus (libopusfile); uos_flat.uos_File2Buffer gives offline file->float-PCM. All Windows-64 decoder DLLs already vendored in-repo (uos examples/lib/Windows/64bit + SpectrumCore Audacity build install) -> no external download.",
+        "DAG acyclic: F0.1 -> F0.2 -> F1.1 -> F1.2 -> F2.1 -> F2.2.",
+        "Committed as F0.1 (single commit, no push)."
+      ]
+    },
+    {
+      "id": "F0.2",
+      "phase": 0,
+      "title": "uos build access + runtime DLL wiring + decode smoke",
+      "status": "not-started",
+      "dependsOn": ["F0.1"],
+      "artifacts": ["cli/build_x64.bat", "cli/fpc-x64.cfg", "cli/scripts/run-parity-tests.ps1"],
+      "verify": "uos src on the FPC unit path (reference GnauralCore vendored copy or vendor into SpectrumCore -- decided here); uos_loadlib points at the vendored win64 DLLs; a smoke program decodes a .flac fixture via uos_File2Buffer and prints sane sampleRate/length",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "F1.1",
+      "phase": 1,
+      "title": "SpectrumCoreUosDecoder (file -> PCM channel)",
+      "status": "not-started",
+      "dependsOn": ["F0.2"],
+      "artifacts": ["cli/core/SpectrumCoreUosDecoder.pas", "cli/tests"],
+      "verify": "decoder returns mono-channel float samples + sampleRate + channels + count matching the WavLoadChannel contract; format auto-detected (sndfile/mpg123/opusfile); unit: flac-decoded PCM == wav equivalent (lossless, within tolerance)",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "F1.2",
+      "phase": 1,
+      "title": "Input dispatch in analysis + one-shot + worker",
+      "status": "not-started",
+      "dependsOn": ["F1.1"],
+      "artifacts": ["cli/core/SpectrumCoreFftwAnalysis.pas", "cli/SpectrumCore.pas", "cli/SpectrumCoreFftwWorkerProbe.pas"],
+      "verify": "input dispatch by extension (.wav -> own reader; flac/ogg/mp3/opus -> uos); one-shot + worker open these formats; existing WAV goldens unchanged (byte-identical); contract: worker opens a .flac fixture",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "F2.1",
+      "phase": 2,
+      "title": "Format fixtures + coverage tests",
+      "status": "not-started",
+      "dependsOn": ["F1.2"],
+      "artifacts": ["cli/tests/fixtures", "cli/scripts/run-parity-tests.ps1"],
+      "verify": "flac/ogg/mp3/opus fixtures derived from a WAV fixture; flac == wav (exact, lossless); ogg/mp3/opus smoke (decodes; frame count/rate sane) + structural (dominant peak ~ source tone)",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "F2.2",
+      "phase": 2,
+      "title": "Contracts/docs + gate ledger + status=complete",
+      "status": "not-started",
+      "dependsOn": ["F2.1"],
+      "artifacts": ["cli/spec/cli-contract.md", "cli/spec/fftw-worker-probe-contract.md", "lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/audio-input-formats-progress.json"],
+      "verify": "cli + worker contracts note accepted input formats (additive); gate ledger entry; run-parity-tests.ps1 -Suite all green; plan status set complete",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    }
+  ],
+  "log": [
+    { "ts": "2026-06-25T00:00:00Z", "step": "F0.1", "event": "done", "note": "Audio-input-formats plan + ledger created. Decode flac/ogg/mp3/opus in the backend via uos (uos_File2Buffer); WAV stays on the existing reader (DF1). All win64 decoder DLLs already vendored in-repo -> no external download (DF2). flac lossless -> exact test; ogg/mp3/opus lossy -> smoke+structural (DF3). Prerequisite that simplifies the UI plan U1.2 (DF7)." }
+  ]
+}
