@@ -89,3 +89,27 @@ and the JSON worker.
 - **Deferred (additive, tracked)**: worker get-tile by time/zoom + pyramid, budgeted
   cache in the worker, worker export-matrix -- see
   [cli/spec/worker-integration-plan.md](../../../../cli/spec/worker-integration-plan.md).
+
+## Audacity Full-Parity Gate — CLOSED (2026-06-25)
+
+Follow-on plan ([cli/spec/audacity-parity-plan.md](../../../../cli/spec/audacity-parity-plan.md),
+ledger [audacity-parity-progress.json](../../../../cli/spec/audacity-parity-progress.json))
+is complete: all steps `done`. Extends the compute core to **full Audacity spectrogram
+parity** on the single FFT (FFTW) -- ported the algorithm/formulas from Audacity 3.7.8
+rather than linking AU3's FFT (decision DA1), with reproducible provenance in
+`cli/spec/au3-reference/` (SHA-256 manifest, DA2).
+
+- **Frequency scales** `mel`/`bark`/`erb`/`period` (ported from AU3 `NumberScale.h`).
+- **Pitch (EAC)** data mode (enhanced autocorrelation, ported from AU3 `Spectrum.cpp`
+  onto FFTW; Tolonen & Karjalainen 2000).
+- **Zero-padding factor** (FFT length = window x factor; forced to 1 for EAC).
+- **Gaussian windows** `gauss25`/`gauss35`/`gauss45` (ported from AU3 `FFT.cpp`); all 10
+  Audacity spectrogram windows are now reachable -- no window gap.
+- **Acceptance** `run-parity-tests.ps1 -Suite all` green: ledger, unit (115 closed-form +
+  13 FFTW stream incl. EAC synthetic + zero-padding), golden 55, structural non-blocking,
+  contract (worker additive: `fscale` mel/bark/erb/period, `data=pitch`,
+  `zeroPaddingFactor`, response `fftLength`).
+- **Gates**: golden regression + closed-form/synthetic unit are primary; structural vs
+  Audacity captures stays non-blocking (D6; no new captures generated). Worker/CLI
+  contracts updated additively (scoped-closure preserved).
+- This closes the backend prerequisite for the Spectrogram UI plan (Plan B).

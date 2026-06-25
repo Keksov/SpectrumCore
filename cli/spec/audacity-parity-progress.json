@@ -3,9 +3,9 @@
   "plan": "audacity-parity-plan",
   "planDoc": "cli/spec/audacity-parity-plan.md",
   "title": "SpectrumCore — Audacity Full-Parity (freq scales + Pitch EAC + zero-padding)",
-  "status": "active",
+  "status": "complete",
   "createdAt": "2026-06-25",
-  "updatedAt": "2026-06-25T09:42:05Z",
+  "updatedAt": "2026-06-25T09:45:20Z",
   "decisions": [
     { "id": "DA1", "text": "Single FFT in the project: FFTW only. Borrow from Audacity 3.7.8 by PORTING the algorithm/formulas, not by linking AU3's FFT. No second FFT, no au3 static bridge, no wx shims." },
     { "id": "DA2", "text": "Reproducible provenance: a script copies the exact AU3 reference files (NumberScale.h, Spectrum.cpp) from lib/vendor/audacity/3.7.8 into a provenance dir with SHA-256; the Pascal ports cite the source + the Tolonen-Karjalainen (2000) reference. GPL->GPL with attribution." },
@@ -192,14 +192,18 @@
       "id": "B4.3",
       "phase": 4,
       "title": "Gate ledger + contract doc + status=complete",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["B4.2"],
-      "artifacts": ["lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/fftw-worker-probe-contract.md", "cli/spec/cli-contract.md", "cli/spec/audacity-parity-progress.json"],
+      "artifacts": ["lib/audacity/master/research/comparison/gate-consolidation-status-2026-06-08.md", "cli/spec/fftw-worker-probe-contract.md", "cli/spec/cli-contract.md", "cli/spec/audacity-parity-final-status.md", "cli/spec/audacity-parity-progress.json"],
       "verify": "run-parity-tests.ps1 -Suite all green; gate ledger updated (Audacity full-parity gate); worker/CLI contracts updated additively; plan status set complete",
-      "startedAt": null,
-      "finishedAt": null,
+      "startedAt": "2026-06-25T09:42:05Z",
+      "finishedAt": "2026-06-25T09:45:20Z",
       "blockedReason": null,
-      "evidence": []
+      "evidence": [
+        "cli-contract.md + fftw-worker-probe-contract.md updated additively (fscale mel/bark/erb/period, data=pitch, --zero-padding/zeroPaddingFactor, gauss25/35/45, open-analysis fftLength/zeroPaddingFactor echoes).",
+        "gate-consolidation-status-2026-06-08.md gains an 'Audacity Full-Parity Gate -- CLOSED (2026-06-25)' section; audacity-parity-final-status.md written (acceptance table + what shipped + decisions/deviations).",
+        "Plan status set to complete (this ledger + plan header). run-parity-tests.ps1 -Suite all -> exit 0: ledger ok, unit 3/3 (115 + 13 stream), golden 55/55, structural non-blocking, contract green."
+      ]
     }
   ],
   "log": [
@@ -212,6 +216,8 @@
     { "ts": "2026-06-25T06:31:30Z", "step": "B3.1", "event": "done", "note": "Zero-padding in TFftwAnalysis: FFftLength = WindowSize*factor (EAC->1), centered windowed frame, FSpectrumSize/BinHz from FFftLength, reassignment multiplier/centering updated. Config ZeroPaddingFactor (default 1). Unit: x2 -> 2048 FFT / 1025 bins / peak preserved. Default byte-identical (golden 48/48, contract 22/22, stream==batch 0)." },
     { "ts": "2026-06-25T06:36:48Z", "step": "B3.2", "event": "done", "note": "one-shot --zero-padding + worker zeroPaddingFactor; ApplyConfiguredFrequencyBounds uses FftLength; open-analysis response gains fftLength/zeroPaddingFactor (additive). golden 49/49 (+m-mt-zpad2), contract 24/24 (worker pad2 -> fftLength 4096, binCount 2049). Phase 3 complete." },
     { "ts": "2026-06-25T09:35:19Z", "step": "B4.1", "event": "done", "note": "Golden matrix breadth: +5 cases (m-mt-fmel/fbark/pitch, m-sine440-zpad4, m-chirp-fmel-zpad2 incl. scale+padding interaction). -Suite golden 54/54." },
-    { "ts": "2026-06-25T09:42:05Z", "step": "B4.2", "event": "done", "note": "Window-set parity: implemented the 3 Audacity Gaussian(a) windows (gauss25/35/45) ported from AU3 FFT.cpp (FFT.cpp added to provenance). All 10 Audacity windows reachable; no gap. unit 115/115, golden 55/55 (+m-mt-gauss35). parity-tolerances.json structural refs updated." }
+    { "ts": "2026-06-25T09:42:05Z", "step": "B4.2", "event": "done", "note": "Window-set parity: implemented the 3 Audacity Gaussian(a) windows (gauss25/35/45) ported from AU3 FFT.cpp (FFT.cpp added to provenance). All 10 Audacity windows reachable; no gap. unit 115/115, golden 55/55 (+m-mt-gauss35). parity-tolerances.json structural refs updated." },
+    { "ts": "2026-06-25T09:45:20Z", "step": "B4.3", "event": "done", "note": "Contracts updated additively (cli + worker); Audacity Full-Parity gate CLOSED in gate-consolidation; audacity-parity-final-status.md written; plan status=complete. -Suite all green (golden 55/55, unit 115+13, contract green)." },
+    { "ts": "2026-06-25T09:45:20Z", "step": "-", "event": "complete", "note": "Audacity full-parity plan COMPLETE: mel/bark/erb/period + Pitch(EAC) + zero-padding + Gaussian windows, single FFT (FFTW), ported from AU3 with reproducible provenance. Backend prerequisite for the Spectrogram UI plan (Plan B) is now met." }
   ]
 }

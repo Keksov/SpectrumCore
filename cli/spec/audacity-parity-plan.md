@@ -1,6 +1,6 @@
 # SpectrumCore — Audacity Full-Parity Plan
 
-Status: **active**
+Status: **complete** (all steps done; final summary: [audacity-parity-final-status.md](audacity-parity-final-status.md))
 Created: 2026-06-25
 Authoritative progress ledger: [audacity-parity-progress.json](audacity-parity-progress.json)
 
@@ -120,7 +120,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
 - [x] **B4.2 — Window-set parity vs Audacity + structural refs.** Reconcile Audacity's
   window set (incl. Gaussian sigmas) against the 21 windows; update structural references.
   (Implemented the 3 Gaussian(a) windows; all 10 Audacity windows now reachable.)
-- [ ] **B4.3 — Gate ledger + contracts + status=complete.** Update the gate-consolidation
+- [x] **B4.3 — Gate ledger + contracts + status=complete.** Update the gate-consolidation
   doc + worker/CLI contracts (additive); `-Suite all` green; set plan `status=complete`.
 
 ## 7. References

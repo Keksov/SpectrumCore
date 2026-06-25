@@ -12,11 +12,12 @@ SpectrumCore.exe [options]
 |---|---|---|---|
 | `--input <path>` | string | required | Input audio file (WAV PCM 16/32-bit) |
 | `--window <n>` | integer | 2048 | FFT window size (must be power of 2; range: 256–16384) |
+| `--zero-padding <n>` | integer | 1 | Zero-padding factor; FFT length = `window * n` (Audacity parity; finer bin spacing) |
 | `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |
 | `--channel <n>` | integer | 0 | Channel index (0 = first) |
-| `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser` |
-| `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign` |
-| `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log` |
+| `--win_func <w>` | enum | hann | Window: `hann`/`hamming`/`blackman` (periodic) or the ffmpeg set `rect`/`bartlett`/`welch`/`flattop`/`bharris`/`bnuttall`/`bhann`/`sine`/`nuttall`/`lanczos`/`gauss`/`tukey`/`dolph`/`cauchy`/`parzen`/`poisson`/`bohman`/`kaiser`, plus the Audacity Gaussian windows `gauss25`/`gauss35`/`gauss45` |
+| `--data <d>` | enum | magnitude | Data mode: `magnitude`, `phase`, `uphase`, `reassign`, `pitch` (Audacity enhanced-autocorrelation EAC) |
+| `--fscale <f>` | enum | lin | Frequency axis projection: `lin`, `log`, `mel`, `bark`, `erb`, `period` |
 | `--mode <m>` | enum | combined | `combined` = one plane from `--channel`; `separate` = every channel emitted (each frame tagged with `channel`) |
 | `--format <fmt>` | enum | jsonl | Output format: `jsonl` (stdout) or `binary` (matrix blob + manifest, requires `--out`) |
 | `--out <base>` | string | — | Output base path for `--format binary` / `--emit-raster` |
