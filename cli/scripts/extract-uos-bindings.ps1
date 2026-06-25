@@ -1,7 +1,10 @@
 <#
 .SYNOPSIS
-  Reproducibly vendor the uos decoder BINDINGS (and their win64 runtime DLLs) that
-  SpectrumCore uses for flac/ogg/wav/mp3/opus decode, into cli/vendor/uos/.
+  Reproducibly import the uos decoder BINDINGS (and their win64 runtime DLLs) that
+  SpectrumCore uses for flac/ogg/wav/mp3/opus decode, into lib/uos/.
+
+  These are the subset we actually compile against -- part of our library (tracked,
+  alongside lib/src), not a full third-party tree (those live under vendor/, ignored).
 
   Only the standalone binding units are vendored (they depend solely on FPC RTL:
   dynlibs/classes/ctypes/sysutils/pipes) -- NOT the uos engine or portaudio. This makes
@@ -18,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $UosRoot  = Join-Path $RepoRoot '..\GnauralCore\cli\vendor\uos'
-$DestRoot = Join-Path $RepoRoot 'cli\vendor\uos'
+$DestRoot = Join-Path $RepoRoot 'lib\uos'
 
 if (-not (Test-Path -LiteralPath $UosRoot)) {
     throw "uos source not found at: $UosRoot"
@@ -26,17 +29,17 @@ if (-not (Test-Path -LiteralPath $UosRoot)) {
 
 # src: binding units (compiled).  lib: win64 runtime DLLs (dev-only runtime).
 $Items = @(
-    [ordered]@{ src = 'src/uos_libsndfile.pas';                        dst = 'src/uos_libsndfile.pas';        role = 'binding'; note = 'libsndfile: flac/ogg/wav' },
-    [ordered]@{ src = 'src/uos_mpg123.pas';                            dst = 'src/uos_mpg123.pas';            role = 'binding'; note = 'mpg123: mp3' },
-    [ordered]@{ src = 'src/uos_opusfile.pas';                          dst = 'src/uos_opusfile.pas';          role = 'binding'; note = 'opusfile: opus files' },
-    [ordered]@{ src = 'src/uos_opus.pas';                              dst = 'src/uos_opus.pas';              role = 'binding'; note = 'opus codec (companion of opusfile)' },
-    [ordered]@{ src = 'examples/lib/Windows/64bit/LibSndFile-64.dll';  dst = 'lib/win64/LibSndFile-64.dll';   role = 'dll';     note = 'libsndfile win64 runtime' },
-    [ordered]@{ src = 'examples/lib/Windows/64bit/LibMpg123-64.dll';   dst = 'lib/win64/LibMpg123-64.dll';    role = 'dll';     note = 'mpg123 win64 runtime' },
-    [ordered]@{ src = 'examples/lib/Windows/64bit/LibOpusFile-64.dll'; dst = 'lib/win64/LibOpusFile-64.dll';  role = 'dll';     note = 'opusfile win64 runtime' }
+    [ordered]@{ src = 'src/uos_libsndfile.pas';                        dst = 'uos_libsndfile.pas';        role = 'binding'; note = 'libsndfile: flac/ogg/wav' },
+    [ordered]@{ src = 'src/uos_mpg123.pas';                            dst = 'uos_mpg123.pas';            role = 'binding'; note = 'mpg123: mp3' },
+    [ordered]@{ src = 'src/uos_opusfile.pas';                          dst = 'uos_opusfile.pas';          role = 'binding'; note = 'opusfile: opus files' },
+    [ordered]@{ src = 'src/uos_opus.pas';                              dst = 'uos_opus.pas';              role = 'binding'; note = 'opus codec (companion of opusfile)' },
+    [ordered]@{ src = 'examples/lib/Windows/64bit/LibSndFile-64.dll';  dst = 'win64/LibSndFile-64.dll';   role = 'dll';     note = 'libsndfile win64 runtime' },
+    [ordered]@{ src = 'examples/lib/Windows/64bit/LibMpg123-64.dll';   dst = 'win64/LibMpg123-64.dll';    role = 'dll';     note = 'mpg123 win64 runtime' },
+    [ordered]@{ src = 'examples/lib/Windows/64bit/LibOpusFile-64.dll'; dst = 'win64/LibOpusFile-64.dll';  role = 'dll';     note = 'opusfile win64 runtime' }
 )
 
-$null = New-Item -ItemType Directory -Force -Path (Join-Path $DestRoot 'src')
-$null = New-Item -ItemType Directory -Force -Path (Join-Path $DestRoot 'lib\win64')
+$null = New-Item -ItemType Directory -Force -Path $DestRoot
+$null = New-Item -ItemType Directory -Force -Path (Join-Path $DestRoot 'win64')
 
 $entries = @()
 foreach ($it in $Items) {

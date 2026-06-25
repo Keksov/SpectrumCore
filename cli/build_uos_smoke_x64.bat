@@ -6,8 +6,8 @@ rem F0.2: build the uos libsndfile decode smoke (no FFTW, no portaudio, decode-o
 set "ROOT_FPC_HOME=%~dp0..\..\VendorsCore\fpc\fpc-main"
 set "ROOT_FPC_BIN=%ROOT_FPC_HOME%\bin\x86_64-win64"
 set "CFG_FILE=%~dp0fpc-x64.cfg"
-set "UOS_SRC=%~dp0vendor\uos\src"
-set "UOS_DLL=%~dp0vendor\uos\lib\win64\LibSndFile-64.dll"
+set "UOS_SRC=%~dp0..\lib\uos"
+set "UOS_DLL=%~dp0..\lib\uos\win64\LibSndFile-64.dll"
 
 set "FPC=%ROOT_FPC_BIN%\fpc.exe"
 if defined FPC_EXE_x64 (

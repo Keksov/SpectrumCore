@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "note": "Vendored uos decoder bindings + win64 runtime DLLs for SpectrumCore audio input (flac/ogg/wav/mp3/opus). Bindings only (no uos engine/portaudio). Source: fredvs/uos (modified LGPL); libsndfile/mpg123/opusfile LGPL. Regenerate with cli/scripts/extract-uos-bindings.ps1.",
+  "sourceRoot": "GnauralCore/cli/vendor/uos",
+  "files": [
+    {
+      "file": "uos_libsndfile.pas",
+      "sourcePath": "src/uos_libsndfile.pas",
+      "role": "binding",
+      "note": "libsndfile: flac/ogg/wav",
+      "bytes": 25509,
+      "sha256": "7773d701fd6c427d1558c461d3517f2ad284791f81ed5815724d79a6fd19c3ea"
+    },
+    {
+      "file": "uos_mpg123.pas",
+      "sourcePath": "src/uos_mpg123.pas",
+      "role": "binding",
+      "note": "mpg123: mp3",
+      "bytes": 51284,
+      "sha256": "726ec7419da5fe069218c15446bb61fa10f91edc55d0e8ace26e77aefe1cfd4c"
+    },
+    {
+      "file": "uos_opusfile.pas",
+      "sourcePath": "src/uos_opusfile.pas",
+      "role": "binding",
+      "note": "opusfile: opus files",
+      "bytes": 20776,
+      "sha256": "5fa6d3d5c433ce0b62d872997e2e0f1395c1e461bf731c58753990f8717aa739"
+    },
+    {
+      "file": "uos_opus.pas",
+      "sourcePath": "src/uos_opus.pas",
+      "role": "binding",
+      "note": "opus codec (companion of opusfile)",
+      "bytes": 32214,
+      "sha256": "09967ecc4e77fad492625b8272ae00e6c8f073f3ac760aef53aefe6810c32c5e"
+    },
+    {
+      "file": "win64/LibSndFile-64.dll",
+      "sourcePath": "examples/lib/Windows/64bit/LibSndFile-64.dll",
+      "role": "dll",
+      "note": "libsndfile win64 runtime",
+      "bytes": 1530880,
+      "sha256": "e1d88dfc7a12d12536c2e1f8c304b99bfb811ea9827a5689d6fc71789fb5b5e0"
+    },
+    {
+      "file": "win64/LibMpg123-64.dll",
+      "sourcePath": "examples/lib/Windows/64bit/LibMpg123-64.dll",
+      "role": "dll",
+      "note": "mpg123 win64 runtime",
+      "bytes": 311188,
+      "sha256": "ae735ba34de985df93553722d4b79ce8160e2b885dfbcd3e49ae11bfa7b319e4"
+    },
+    {
+      "file": "win64/LibOpusFile-64.dll",
+      "sourcePath": "examples/lib/Windows/64bit/LibOpusFile-64.dll",
+      "role": "dll",
+      "note": "opusfile win64 runtime",
+      "bytes": 50702,
+      "sha256": "5f25c3fa2feaae3d6e7c129b043b1a5b51ae4db1bdfc2c9d4f77030e24bd8f74"
+    }
+  ]
+}
