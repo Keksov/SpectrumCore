@@ -465,6 +465,15 @@ function Invoke-ContractSuite {
                 else { Write-Host ("  B2.2: worker data=pitch EAC tile has a dominant peak (max {0:n3} >> mean {1:n3})" -f $pmax, $pmean) }
             }
 
+            # --- B3.2 cross-check: worker zero-padding factor doubles FFT/bin resolution ---
+            $reZp = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; zeroPaddingFactor = 2 })
+            $total++; Assert-WorkerResponse $reZp 'open-analysis' @('binCount', 'fftLength', 'zeroPaddingFactor') $fail
+            $total++
+            if (($null -eq $reZp) -or (-not $reZp.ok)) { $fail.Add('B3.2: zero-padding open error') }
+            elseif ([int]$reZp.fftLength -ne 4096) { $fail.Add("B3.2: fftLength $($reZp.fftLength) != 4096 (window 2048 x pad 2)") }
+            elseif ([int]$reZp.binCount -ne 2049) { $fail.Add("B3.2: binCount $($reZp.binCount) != 2049 (= 2N-1)") }
+            else { Write-Host ("  B3.2: worker zeroPaddingFactor=2 -> fftLength {0}, binCount {1}" -f $reZp.fftLength, $reZp.binCount) }
+
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail
 

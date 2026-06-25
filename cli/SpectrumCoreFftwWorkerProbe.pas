@@ -411,6 +411,8 @@ begin
   Write(',"analysisId":"', EscapeJson(AAnalysis.AnalysisId), '"');
   Write(',"sampleRate":', AAnalysis.SampleRate);
   Write(',"windowSize":', AAnalysis.WindowSize);
+  Write(',"fftLength":', AAnalysis.FftLength);
+  Write(',"zeroPaddingFactor":', AAnalysis.Config.ZeroPaddingFactor);
   Write(',"hopSize":', AAnalysis.HopSize);
   Write(',"overlap":', JsonFloat(AAnalysis.Config.Overlap));
   Write(',"windowFunc":"', AnalysisWindowFuncName(AAnalysis.Config.WindowFunc), '"');
@@ -1005,6 +1007,8 @@ begin
     Config.InputPath := JsonString(AObj, 'input', '');
     Config.WindowSize := JsonInteger(AObj, 'window', Config.WindowSize);
     Config.HopSize := JsonInteger(AObj, 'hop', Config.HopSize);
+    if JsonHas(AObj, 'zeroPaddingFactor') then
+      Config.ZeroPaddingFactor := JsonInteger(AObj, 'zeroPaddingFactor', Config.ZeroPaddingFactor);
     Config.ChannelIdx := JsonInteger(AObj, 'channel', Config.ChannelIdx);
     if JsonHas(AObj, 'overlap') then
       Config.Overlap := JsonFloatValue(AObj, 'overlap', Config.Overlap);
@@ -1347,7 +1351,7 @@ begin
   BinStart := 0;
   BinCount := Current.SpectrumSize;
   ApplyConfiguredFrequencyBounds(Cfg, Current.SampleRate, Current.SpectrumSize,
-    Current.WindowSize, BinStart, BinCount);
+    Current.FftLength, BinStart, BinCount);
   RangeStartHz := EffectiveStartFrequencyHz(Cfg);
   RangeStopHz := EffectiveStopFrequencyHz(Cfg, Current.SampleRate);
   SetLength(BinFreqs, BinCount);

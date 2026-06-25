@@ -111,7 +111,7 @@ Fallback if strict AU3-EAC parity is ever required: an FFTW-backed shim of AU3's
 - [x] **B3.1 — Core + config + unit.** `FFTLength = windowSize × zeroPaddingFactor`
   (EAC → 1); zero-pad the windowed frame before FFT; unit: pad 2/4 → denser/interpolated
   bins, peak preserved; pad=1 byte-identical to today.
-- [ ] **B3.2 — one-shot + worker + goldens.** `--zero-padding` / `zeroPaddingFactor`
+- [x] **B3.2 — one-shot + worker + goldens.** `--zero-padding` / `zeroPaddingFactor`
   (open-analysis); goldens; `contract` green (additive).
 
 **Phase 4 — Finalize parity**

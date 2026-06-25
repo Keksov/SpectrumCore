@@ -32,6 +32,7 @@ type
     InputPath: string;
     WindowSize: Integer;
     HopSize:    Integer;
+    ZeroPad:    Integer;
     ChannelIdx: Integer;
     WinFunc:    TAnalysisWindowFunc;
     DataMode:   TAnalysisDataMode;
@@ -66,6 +67,7 @@ begin
   WriteLn('');
   WriteLn('Options:');
   WriteLn('  --window  <n>       FFT window size (power of 2; default: 2048)');
+  WriteLn('  --zero-padding <n>  Zero-padding factor; FFT length = window*n (default: 1)');
   WriteLn('  --hop     <n>       Hop size in samples (default: window/4)');
   WriteLn('  --channel <n>       Channel index, 0-based (default: 0)');
   WriteLn('  --win_func <w>     Window function: hann, hamming, blackman, rect, bartlett,');
@@ -105,6 +107,7 @@ begin
   FillChar(AArgs, SizeOf(AArgs), 0);
   AArgs.WindowSize := DEFAULT_WINDOW;
   AArgs.HopSize    := -1;   { -1 = use window/4 }
+  AArgs.ZeroPad    := 1;
   AArgs.ChannelIdx := 0;
   AArgs.WinFunc    := awfHann;
   AArgs.DataMode   := admMagnitude;
@@ -149,6 +152,14 @@ begin
       Val(ParamStr(i), IntV, Code);
       if Code <> 0 then begin WriteLn(StdErr, 'ERROR: --window must be an integer'); Result := 1; Exit; end;
       AArgs.WindowSize := IntV;
+    end
+    else if s = '--zero-padding' then
+    begin
+      Inc(i);
+      if i > ParamCount then begin WriteLn(StdErr, 'ERROR: --zero-padding requires a value'); Result := 1; Exit; end;
+      Val(ParamStr(i), IntV, Code);
+      if (Code <> 0) or (IntV < 1) then begin WriteLn(StdErr, 'ERROR: --zero-padding must be an integer >= 1'); Result := 1; Exit; end;
+      AArgs.ZeroPad := IntV;
     end
     else if s = '--hop' then
     begin
@@ -431,6 +442,7 @@ begin
   Result := DefaultSpectrumAnalysisConfig;
   Result.InputPath  := AArgs.InputPath;
   Result.WindowSize := AArgs.WindowSize;
+  Result.ZeroPaddingFactor := AArgs.ZeroPad;
   Result.HopSize    := AArgs.HopSize;
   Result.ChannelIdx := AArgs.ChannelIdx;
   Result.WindowFunc     := AArgs.WinFunc;
@@ -595,7 +607,7 @@ begin
     BinStart := 0;
     BinCount := Analysis.SpectrumSize;
     ApplyConfiguredFrequencyBounds(Cfg, Analysis.SampleRate, Analysis.SpectrumSize,
-      Args.WindowSize, BinStart, BinCount);
+      Analysis.FftLength, BinStart, BinCount);
     RangeStartHz := EffectiveStartFrequencyHz(Cfg);
     RangeStopHz := EffectiveStopFrequencyHz(Cfg, Analysis.SampleRate);
     SetLength(BinFreqs, BinCount);
