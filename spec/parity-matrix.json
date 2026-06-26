@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "note": "Fixture x parameter matrix for the parity harness. Expanded to the full sampled cross-product in S5.1.",
-  "fixturesDir": "cli/tests/fixtures",
-  "goldenDir": "cli/tests/golden",
+  "fixturesDir": "tests/fixtures",
+  "goldenDir": "tests/golden",
   "equivalence": {
     "note": "S3.2: per-fixture, --format jsonl bins[] must equal the --format binary blob for the same config (one projection path).",
     "args": ["--window", "512", "--hop", "512", "--start", "200", "--stop", "6000", "--scale", "db"],

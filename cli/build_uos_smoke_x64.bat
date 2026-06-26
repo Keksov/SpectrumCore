@@ -24,7 +24,7 @@ if errorlevel 1 exit /b 1
 
 if not exist build\x64\dcu mkdir build\x64\dcu
 
-"%FPC%" -n @fpc-x64.cfg -Fu"%UOS_SRC%" tests\SpectrumCoreUosSmoke.pas
+"%FPC%" -n @fpc-x64.cfg -Fu"%UOS_SRC%" ..\tests\SpectrumCoreUosSmoke.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Au3Root  = Join-Path $RepoRoot 'lib\vendor\audacity\3.7.8'
-$DestDir  = Join-Path $RepoRoot 'cli\spec\au3-reference'
+$DestDir  = Join-Path $RepoRoot 'spec\au3-reference'
 
 if (-not (Test-Path -LiteralPath $Au3Root)) {
     throw "Audacity 3.7.8 source not found at: $Au3Root"

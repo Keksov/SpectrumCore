@@ -123,7 +123,8 @@ the uos smoke + worker build. Final: tree clean (except the known non-plan items
 - [x] **C3.2 — Move source** (core/bindings/uos/apps → `src/`) + fix cfg/build-script `-Fu`
   / targets. (Reordered source-first so each step stays green; outputs stay in
   `cli/build/x64`, harness untouched.)
-- [ ] **C3.3 — Move tests + spec + research + patches**; fix harness + extract-au3 paths.
+- [x] **C3.3 — Move tests + spec + research + patches**; fix harness + extract-au3 paths.
+  (Also fixed a latent absolute-`inputFile` fragility: golden compare now ignores it.)
 - [ ] **C3.4 — Move all scripts → `scripts/`** + merge the two `fpc-x64.cfg`; fix
   `%~dp0`-relative + harness refs; outputs → `build/win64`.
 

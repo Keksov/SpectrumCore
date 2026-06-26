@@ -31,7 +31,7 @@ if errorlevel 1 exit /b 1
 
 if not exist build\x64\dcu mkdir build\x64\dcu
 
-"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" tests\SpectrumCoreStreamTests.pas
+"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\tests\SpectrumCoreStreamTests.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

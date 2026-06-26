@@ -35,7 +35,7 @@ $ScriptDir    = $PSScriptRoot
 $CliDir       = Split-Path -Parent $ScriptDir
 $RepoRoot     = Split-Path -Parent $CliDir
 $KkRoot       = Split-Path -Parent $RepoRoot
-$SpecDir      = Join-Path $CliDir 'spec'
+$SpecDir      = Join-Path $RepoRoot 'spec'
 $ProgressJson = Join-Path $SpecDir 'showspectrum-cli-progress.json'
 $ResultsRoot  = Join-Path $CliDir 'tmp/parity'
 $Stamp        = (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -176,7 +176,7 @@ function Invoke-UnitSuite {
         $buildCode = 1
         Push-Location $CliDir
         try {
-            & $FpcExe -n '@fpc-x64.cfg' 'tests\SpectrumCoreCliTests.pas' 2>&1 | ForEach-Object { Write-Host $_ }
+            & $FpcExe -n '@fpc-x64.cfg' '..\tests\SpectrumCoreCliTests.pas' 2>&1 | ForEach-Object { Write-Host $_ }
             $buildCode = $LASTEXITCODE
         } finally {
             Pop-Location
@@ -199,7 +199,7 @@ function Invoke-UnitSuite {
     # S4.1: FFTW-linked streaming-vs-batch integration test
     $total++
     $streamExe = Join-Path $CliDir 'build/x64/SpectrumCoreStreamTests.exe'
-    $streamFx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+    $streamFx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
     & (Join-Path $CliDir 'build_stream_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) {
         $fail.Add("stream test build failed (exit $LASTEXITCODE)")
@@ -254,7 +254,7 @@ function Invoke-ContractSuite {
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
     $exe = Join-Path $CliDir 'build/x64/SpectrumCoreFftwWorkerProbe.exe'
-    $fixture = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+    $fixture = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
     $total++
     if (-not (Test-Path -LiteralPath $fixture)) {
@@ -517,6 +517,9 @@ function Compare-JsonValue($exp, $act, [double]$absTol, [double]$relTol, [string
         $names = @($exp.PSObject.Properties.Name)
         $anames = @($act.PSObject.Properties.Name)
         foreach ($n in $names) {
+            # inputFile is an absolute path (location/OS-dependent metadata, not spectral
+            # data) -> ignore so goldens stay portable across moves/machines/OSes.
+            if ($n -eq 'inputFile') { continue }
             if ($anames -contains $n) { Compare-JsonValue $exp.$n $act.$n $absTol $relTol "$path.$n" $diffs }
             else { $diffs.Add("$path.$n : missing in actual") }
         }
@@ -692,7 +695,7 @@ function Invoke-StructuralSuite {
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
     $oneShot = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
-    $fx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+    $fx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
     if (-not (Test-Path -LiteralPath $oneShot)) {
         $bat = Join-Path $CliDir 'build_x64.bat'
@@ -752,7 +755,7 @@ function Invoke-StructuralSuite {
         }
     }
     if (Test-Path -LiteralPath $oneShot) {
-        $sfx = Join-Path $RepoRoot 'cli/tests/fixtures/sine440_1s_mono_44k.wav'
+        $sfx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
         if (Test-Path -LiteralPath $sfx) {
             $total++
             $o = & $oneShot --input (Resolve-Path -LiteralPath $sfx).Path --window 2048 --hop 1024 --scale linear 2>$null
@@ -768,7 +771,7 @@ function Invoke-StructuralSuite {
                 else { Write-Info ("  structural peak: sine440 dominant {0:n1} Hz ~= 440 Hz (tol {1})" -f $pf, $pkTol) }
             }
         }
-        $mfx = Join-Path $RepoRoot 'cli/tests/fixtures/multitone_440_880_1760_2s.wav'
+        $mfx = Join-Path $RepoRoot 'tests/fixtures/multitone_440_880_1760_2s.wav'
         if (Test-Path -LiteralPath $mfx) {
             $total++
             $o = & $oneShot --input (Resolve-Path -LiteralPath $mfx).Path --window 2048 --hop 1024 --scale linear 2>$null
