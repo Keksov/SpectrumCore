@@ -117,8 +117,9 @@ the uos smoke + worker build. Final: tree clean (except the known non-plan items
   `repo-structure-target.md`. **Pause for approval before C3.** ← awaiting approval
 
 **Phase 3 — Execute (each step: -Suite all green)**
-- [ ] **C3.1 — Hygiene.** Remove tracked junk; untrack research rasters per DC3 (archive
-  manual PNGs first); add `clean.ps1`; consolidate `.gitignore`.
+- [x] **C3.1 — Hygiene.** Remove tracked junk; untrack research rasters per DC3 (archive
+  manual PNGs first); add `clean.ps1`; consolidate `.gitignore`. (build_audacity.bat_
+  renamed, not deleted — real script.)
 - [ ] **C3.2 — Organize scripts.** Collect scattered `lib/*.bat`/`*.ps1`; fix references.
 - [ ] **C3.3 — Move source batch 1** (bindings + core) per the approved map; fix paths.
 - [ ] **C3.4 — Move source batch 2** (apps + tests + spec + research) per the approved map.

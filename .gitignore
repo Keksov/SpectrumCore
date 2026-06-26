@@ -7,3 +7,9 @@ build/x64/dcu/
 build/x64/*.exe
 build/x64/*.wav
 vendor/
+__pycache__/
+*.pyc
+# research rasters (DC3): ffmpeg BMP regenerable via generate-ffmpeg-reference-packs.ps1;
+# Audacity PNG are manual captures (archive externally). Untracked, kept on disk.
+lib/audacity/**/*.bmp
+lib/audacity/**/*.png
