@@ -7,7 +7,7 @@ set "ROOT_FPC_HOME=%~dp0..\..\VendorsCore\fpc\fpc-main"
 set "ROOT_FPC_BIN=%ROOT_FPC_HOME%\bin\x86_64-win64"
 set "CFG_FILE=%~dp0fpc-x64.cfg"
 set "MSYS2_ROOT=c:\bin\msys64"
-set "LIB_SRC_DIR=%~dp0..\lib\src"
+set "LIB_SRC_DIR=%~dp0..\src\bindings"
 set "FFTW_LIB_DIR=%~dp0..\lib\build\fftw-static-win64\install\lib"
 
 if defined MSYS2_ROOT_OVERRIDE (

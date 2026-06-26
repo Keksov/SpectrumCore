@@ -27,7 +27,7 @@ if errorlevel 1 exit /b 1
 
 if not exist build\x64\dcu mkdir build\x64\dcu
 
-"%FPC%" -n @fpc-x64.cfg SpectrumCoreViewportCacheProbe.pas
+"%FPC%" -n @fpc-x64.cfg ..\src\apps\SpectrumCoreViewportCacheProbe.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

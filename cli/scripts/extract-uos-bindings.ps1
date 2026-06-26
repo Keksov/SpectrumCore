@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $UosRoot  = Join-Path $RepoRoot '..\GnauralCore\cli\vendor\uos'
-$DestRoot = Join-Path $RepoRoot 'lib\uos'
+$DestRoot = Join-Path $RepoRoot 'src\bindings\uos'
 
 if (-not (Test-Path -LiteralPath $UosRoot)) {
     throw "uos source not found at: $UosRoot"

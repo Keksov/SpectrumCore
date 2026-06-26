@@ -5,7 +5,7 @@
   "title": "SpectrumCore repo structure cleanup + restructure",
   "status": "active",
   "createdAt": "2026-06-26",
-  "updatedAt": "2026-06-26T10:27:54Z",
+  "updatedAt": "2026-06-26T10:40:06Z",
   "decisions": [
     { "id": "DC1", "text": "Scope = FULL restructure: study the tree, then move/rename source into a unified layout (separating our source from third-party/research/generated), plus hygiene + artifact consolidation. The concrete target layout + old->new move map is produced in C2.1 and APPROVED by the owner before any move (C3)." },
     { "id": "DC2", "text": "Build caches stay in place (gitignored) -- NOT deleted/relocated by this plan. Add a clean.ps1 that lists + (on request) removes the regenerable caches (conan lib/b ~9.5G, lib/build ~6.8G, lib/vendor ~2.0G, cli/tmp). ~16 GB reclaimable on demand." },
@@ -81,31 +81,36 @@
     {
       "id": "C3.2",
       "phase": 3,
-      "title": "Organize build/run scripts",
-      "status": "not-started",
+      "title": "Move source into src/{core,bindings,apps} + fix cfg/build-script paths",
+      "status": "done",
       "dependsOn": ["C3.1"],
-      "artifacts": ["scripts/ (or lib/scripts, per approved C2 map)"],
-      "verify": "scattered lib/*.bat + lib/*.ps1 collected into the approved scripts location; references fixed; builds run via the moved scripts; -Suite all green",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["src/core", "src/bindings", "src/bindings/uos", "src/apps", "cli/fpc-x64.cfg", "lib/fpc-x64.cfg", "cli/*.bat", "cli/scripts/extract-uos-bindings.ps1"],
+      "verify": "scattered lib/*.bat + lib/*.ps1 collected ... (reordered: source moved FIRST to keep -Suite all green; scripts move last in C3.4)",
+      "startedAt": "2026-06-26T10:30:00Z", "finishedAt": "2026-06-26T10:40:06Z", "blockedReason": null,
+      "evidence": [
+        "Reordered C3 to source-first (scripts referencing source must not break): git mv cli/core->src/core, lib/src->src/bindings, lib/uos->src/bindings/uos, cli/*.pas (3 apps)->src/apps. .pas unchanged (FPC unit-name resolution).",
+        "Fixed paths only: cli/fpc-x64.cfg project -Fu -> ..\\src\\{core,bindings,bindings\\uos} (dropped stale -Fucommon/-Fuvendor\\uos); lib/fpc-x64.cfg -Fusrc -> ..\\src\\bindings; 5 cli build .bat LIB_SRC_DIR/UOS_SRC/app targets; extract-uos-bindings.ps1 DestRoot -> src\\bindings\\uos. Build outputs stay in cli/build/x64 (scripts still pushd cli), so the harness is untouched.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (golden 55/55, unit 115+13, contract 24/24) + uos FLAC smoke OK from src/bindings/uos."
+      ]
     },
     {
       "id": "C3.3",
       "phase": 3,
-      "title": "Move source: bindings + core (batch 1, per C2 map)",
+      "title": "Move tests + spec + research + patches; fix harness paths",
       "status": "not-started",
       "dependsOn": ["C3.2"],
-      "artifacts": ["(per approved C2 map)"],
-      "verify": "bindings (lib/src, lib/uos) + compute core relocated; -Fu/-Fl/{$I}/cfg paths fixed; -Suite all + uos smoke + worker build green",
+      "artifacts": ["tests/", "spec/", "research/", "patches/", "cli/scripts/run-parity-tests.ps1", "cli/scripts/extract-au3-reference.ps1"],
+      "verify": "cli/tests->tests, lib/tests->tests/kernel, cli/spec->spec, lib/audacity->research, lib/patches->patches; harness (run-parity-tests) + extract-au3-reference + build .bat test targets fixed; -Suite all green",
       "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
     },
     {
       "id": "C3.4",
       "phase": 3,
-      "title": "Move source: apps + tests + spec + research (batch 2, per C2 map)",
+      "title": "Move all scripts into scripts/ + merge fpc cfg",
       "status": "not-started",
       "dependsOn": ["C3.3"],
-      "artifacts": ["(per approved C2 map)"],
-      "verify": "apps (one-shot/worker/probes), tests+fixtures+golden, spec (plans/contracts/au3-reference), research relocated; harness paths fixed; -Suite all green",
+      "artifacts": ["scripts/", "scripts/fpc-x64.cfg"],
+      "verify": "cli/scripts + cli/*.bat + lib/*.bat + lib/*.ps1 -> scripts/; two fpc-x64.cfg merged into one; all %~dp0-relative + harness sibling refs fixed; build outputs -> build/win64; -Suite all green",
       "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
     },
     {
@@ -124,6 +129,7 @@
     { "ts": "2026-06-26T10:15:00Z", "step": "C1.1", "event": "done", "note": "repo-inventory.md: full classification. Corrected DC3 premise (lib/audacity ~21M tracked, not 349M). Identified junk + cfg debt (two fpc cfg, stale -Fu)." },
     { "ts": "2026-06-26T10:15:00Z", "step": "C2.1", "event": "done", "note": "repo-structure-target.md: target layout + move map + script/cfg edit list + .gitignore + clean.ps1 design. lib/ kept as ignored cache root (DC2); source -> src/{core,bindings,apps}; moves are -Fu/path edits (no .pas edits). GATE: awaiting owner approval before C3." },
     { "ts": "2026-06-26T10:15:00Z", "step": "-", "event": "gate", "note": "APPROVAL GATE at C2.1: paused for owner approval of repo-structure-target.md (+ 3 open questions) before any move (C3)." },
-    { "ts": "2026-06-26T10:27:54Z", "step": "C3.1", "event": "done", "note": "Owner approved (defaults). Hygiene: removed dumpbin junk + a.exe; renamed build_audacity.bat_ -> build_audacity.bat; untracked 28 research rasters (kept on disk) + __pycache__; +.gitignore rules; added clean.ps1 (18.35 GB reclaimable). -Suite all green. No source moves yet." }
+    { "ts": "2026-06-26T10:27:54Z", "step": "C3.1", "event": "done", "note": "Owner approved (defaults). Hygiene: removed dumpbin junk + a.exe; renamed build_audacity.bat_ -> build_audacity.bat; untracked 28 research rasters (kept on disk) + __pycache__; +.gitignore rules; added clean.ps1 (18.35 GB reclaimable). -Suite all green. No source moves yet." },
+    { "ts": "2026-06-26T10:40:06Z", "step": "C3.2", "event": "done", "note": "Source -> src/{core,bindings(+uos),apps} (git mv; .pas untouched). Fixed cfg/build-script -Fu/targets only; outputs stay in cli/build/x64 so harness untouched. C3 reordered to source-first for green-preservation. -Suite all green + uos smoke OK. Next: C3.3 tests/spec/research/patches, then C3.4 scripts+cfg." }
   ]
 }
