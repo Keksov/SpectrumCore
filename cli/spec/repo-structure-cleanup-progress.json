@@ -5,7 +5,7 @@
   "title": "SpectrumCore repo structure cleanup + restructure",
   "status": "active",
   "createdAt": "2026-06-26",
-  "updatedAt": "2026-06-26",
+  "updatedAt": "2026-06-26T10:15:00Z",
   "decisions": [
     { "id": "DC1", "text": "Scope = FULL restructure: study the tree, then move/rename source into a unified layout (separating our source from third-party/research/generated), plus hygiene + artifact consolidation. The concrete target layout + old->new move map is produced in C2.1 and APPROVED by the owner before any move (C3)." },
     { "id": "DC2", "text": "Build caches stay in place (gitignored) -- NOT deleted/relocated by this plan. Add a clean.ps1 that lists + (on request) removes the regenerable caches (conan lib/b ~9.5G, lib/build ~6.8G, lib/vendor ~2.0G, cli/tmp). ~16 GB reclaimable on demand." },
@@ -37,21 +37,29 @@
       "id": "C1.1",
       "phase": 1,
       "title": "Full inventory",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["C0.1"],
       "artifacts": ["cli/spec/repo-inventory.md"],
       "verify": "every top-level entry + lib/* + cli/* classified (source / generated-cache / research / script / junk) with size + tracked status; inventory doc committed",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-06-26T10:00:00Z", "finishedAt": "2026-06-26T10:15:00Z", "blockedReason": null,
+      "evidence": [
+        "repo-inventory.md classifies every tracked area: cli/core (14 source units), 3 apps, cli/tests (59), cli/spec (26), cli/scripts (harness+extract+py), 5 cli .bat + cfg; lib/src (11 bindings+inc), lib/uos (4+3dll), lib/tests (4), lib/patches (6), lib/audacity (~21M tracked research), scattered lib .bat/.ps1 + cfg.",
+        "Found: junk (lib/tmp_dumpbin_*.bat, lib/build_audacity.bat_, cli/scripts/__pycache__); cfg debt (two fpc-x64.cfg; stale -Fucommon / -Fuvendor\\uos in cli/fpc-x64.cfg); ~18G ignored caches (lib/b, lib/build, lib/vendor, lib/audacity/master/build, cli/tmp)."
+      ]
     },
     {
       "id": "C2.1",
       "phase": 2,
       "title": "Target structure proposal + move map (approval gate)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["C1.1"],
       "artifacts": ["cli/spec/repo-structure-target.md"],
       "verify": "proposed unified layout (cross-platform-ready per DC7: per-platform binary subdirs, OS-neutral names, room for non-Windows build entry points) + complete old->new move map + .gitignore consolidation + clean.ps1 design documented; PAUSE for owner approval before C3",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-06-26T10:15:00Z", "finishedAt": "2026-06-26T10:15:00Z", "blockedReason": "AWAITING owner approval of repo-structure-target.md before C3",
+      "evidence": [
+        "repo-structure-target.md: target layout (src/{core,bindings(+uos/win64),apps}, tests/, spec/, scripts/, research/, patches/; lib/ repurposed as the ignored cache root per DC2; build/win64 outputs); full old->new move map; key insight that FPC unit-name resolution means moves are -Fu/script/cfg path edits (no .pas source edits); list of scripts/cfg to edit; .gitignore consolidation; clean.ps1 design; C3 batching.",
+        "GATE: awaiting owner approval (+ 3 open questions: top-dir names; keep vs rename lib/ cache root; build/ as single output root)."
+      ]
     },
     {
       "id": "C3.1",
@@ -105,6 +113,9 @@
     }
   ],
   "log": [
-    { "ts": "2026-06-26T00:00:00Z", "step": "C0.1", "event": "done", "note": "Repo-structure cleanup plan + ledger created after an audit (19G working tree; ~16G gitignored build caches; small tracked project + 349M research). Owner decisions: full restructure (DC1), caches stay + clean.ps1 (DC2), research as-is (DC3). Runs before the UI plan. C2.1 produces the concrete target layout for approval before any move." }
+    { "ts": "2026-06-26T00:00:00Z", "step": "C0.1", "event": "done", "note": "Repo-structure cleanup plan + ledger created after an audit (19G working tree; ~16G gitignored build caches; small tracked project + 349M research). Owner decisions: full restructure (DC1), caches stay + clean.ps1 (DC2), research as-is (DC3). Runs before the UI plan. C2.1 produces the concrete target layout for approval before any move." },
+    { "ts": "2026-06-26T10:15:00Z", "step": "C1.1", "event": "done", "note": "repo-inventory.md: full classification. Corrected DC3 premise (lib/audacity ~21M tracked, not 349M). Identified junk + cfg debt (two fpc cfg, stale -Fu)." },
+    { "ts": "2026-06-26T10:15:00Z", "step": "C2.1", "event": "done", "note": "repo-structure-target.md: target layout + move map + script/cfg edit list + .gitignore + clean.ps1 design. lib/ kept as ignored cache root (DC2); source -> src/{core,bindings,apps}; moves are -Fu/path edits (no .pas edits). GATE: awaiting owner approval before C3." },
+    { "ts": "2026-06-26T10:15:00Z", "step": "-", "event": "gate", "note": "APPROVAL GATE at C2.1: paused for owner approval of repo-structure-target.md (+ 3 open questions) before any move (C3)." }
   ]
 }

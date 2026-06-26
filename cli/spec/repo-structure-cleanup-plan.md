@@ -108,13 +108,13 @@ the uos smoke + worker build. Final: tree clean (except the known non-plan items
 - [x] **C0.1 — Plan & ledger.**
 
 **Phase 1 — Study**
-- [ ] **C1.1 — Full inventory.** Classify every entry (source/generated/research/script/junk)
+- [x] **C1.1 — Full inventory.** Classify every entry (source/generated/research/script/junk)
   with size + tracked status → `cli/spec/repo-inventory.md`.
 
 **Phase 2 — Decide (approval gate)**
-- [ ] **C2.1 — Target structure proposal + move map.** Finalize the layout (§3 draft),
+- [x] **C2.1 — Target structure proposal + move map.** Finalize the layout (§3 draft),
   the complete old→new map, `.gitignore` consolidation, and `clean.ps1` design →
-  `repo-structure-target.md`. **Pause for approval before C3.**
+  `repo-structure-target.md`. **Pause for approval before C3.** ← awaiting approval
 
 **Phase 3 — Execute (each step: -Suite all green)**
 - [ ] **C3.1 — Hygiene.** Remove tracked junk; untrack research rasters per DC3 (archive
