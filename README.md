@@ -13,6 +13,28 @@ Monolithic Free Pascal spectrogram tooling with an analytics-first worker direct
 - Magnitude + dB normalization
 - Overview tile generation and point/area query support
 
+## Repository structure
+
+```
+src/
+  core/        compute units (config, FFTW analysis, STFT, NumberScale, Pitch-EAC,
+               matrix, raster, overview, tile cache, streaming, WAV reader, ...)
+  bindings/    FFTW + AVTX bindings/backends/kernel; uos/ decoder bindings (+ win64 DLLs)
+  apps/        SpectrumCore.pas (one-shot CLI), SpectrumCoreFftwWorkerProbe.pas, probes
+tests/         unit + stream tests, fixtures/, golden/, kernel/ (library tests)
+spec/          plans, contracts, parity-matrix/tolerances, au3-reference/
+research/      Audacity/ffmpeg parity captures (rasters untracked; docs/manifests kept)
+patches/       AVTX + Audacity patches
+cli/           CLI product build: build_x64.bat + fpc-x64.cfg  ->  SpectrumCore.exe
+scripts/       dev/test scripts: harness (run-parity-tests.ps1), worker/stream/probe
+               builds, lib build scripts, extract-*/clean, fpc-x64.cfg
+lib/           gitignored build caches only (conan b/, build/, vendor/)
+build/         gitignored outputs: win64/ (per-platform), parity/, tmp/
+```
+Source moves are unit-name resolved (FPC `-Fu`), so the build scripts/configs carry the
+paths. Build outputs and caches are per-platform (`build/win64`; later
+`build/linux-x86_64`, `build/macos-arm64`) to keep the layout cross-platform-ready.
+
 ## Build
 
 ```bat
@@ -20,6 +42,9 @@ cd cli
 build_x64.bat
 ```
 
+Other builds + the acceptance harness live in `scripts/` (e.g.
+`scripts\build_fftw_worker_probe_x64.bat`, `scripts\run-parity-tests.ps1 -Suite all`).
+Reclaim build caches with `scripts\clean.ps1` (dry-run; `-Force` to delete).
 Requires FPC at `../VendorsCore/fpc/fpc-main` (see VendorsCore/fpc/README.md).
 
 ## Backend decision
@@ -42,8 +67,8 @@ Output goes to stdout (JSON-lines, one frame per hop).
 
 Worker probe contract:
 
-- `cli\SpectrumCoreFftwWorkerProbe.pas`
-- `cli\spec\fftw-worker-probe-contract.md`
+- `src/apps/SpectrumCoreFftwWorkerProbe.pas`
+- `spec/fftw-worker-probe-contract.md`
 
 Current backend shape:
 

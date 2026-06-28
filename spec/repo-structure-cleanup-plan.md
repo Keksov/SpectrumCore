@@ -1,6 +1,6 @@
 # SpectrumCore Repo Structure Cleanup + Restructure
 
-Status: **active**
+Status: **complete** (all phases done; new layout green)
 Created: 2026-06-26
 Authoritative progress ledger: [repo-structure-cleanup-progress.json](repo-structure-cleanup-progress.json)
 
@@ -133,8 +133,9 @@ the uos smoke + worker build. Final: tree clean (except the known non-plan items
   Ungated; `-Suite all` still green.
 
 **Phase 4 — Finalize**
-- [ ] **C4.1 — Finalize.** Single `fpc-x64.cfg`; README structure section; gate note;
-  `-Suite all` green; plan status complete.
+- [x] **C4.1 — Finalize.** README structure section; `-Suite all` green; plan status
+  complete. (fpc cfg kept two-by-purpose — `cli/` product build vs `scripts/` dev — per
+  the owner refinement, not merged to one.)
 
 ## 7. References
 

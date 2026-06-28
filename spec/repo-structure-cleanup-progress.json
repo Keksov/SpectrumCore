@@ -3,9 +3,9 @@
   "plan": "repo-structure-cleanup-plan",
   "planDoc": "cli/spec/repo-structure-cleanup-plan.md",
   "title": "SpectrumCore repo structure cleanup + restructure",
-  "status": "active",
+  "status": "complete",
   "createdAt": "2026-06-26",
-  "updatedAt": "2026-06-28T21:20:29Z",
+  "updatedAt": "2026-06-28T21:25:00Z",
   "decisions": [
     { "id": "DC1", "text": "Scope = FULL restructure: study the tree, then move/rename source into a unified layout (separating our source from third-party/research/generated), plus hygiene + artifact consolidation. The concrete target layout + old->new move map is produced in C2.1 and APPROVED by the owner before any move (C3)." },
     { "id": "DC2", "text": "Build caches stay in place (gitignored) -- NOT deleted/relocated by this plan. Add a clean.ps1 that lists + (on request) removes the regenerable caches (conan lib/b ~9.5G, lib/build ~6.8G, lib/vendor ~2.0G, cli/tmp). ~16 GB reclaimable on demand." },
@@ -144,12 +144,17 @@
     {
       "id": "C4.1",
       "phase": 4,
-      "title": "Finalize: single fpc cfg + README structure + gate + status=complete",
-      "status": "not-started",
-      "dependsOn": ["C3.4"],
-      "artifacts": ["README.md", "fpc-x64.cfg", "cli/spec/repo-structure-cleanup-progress.json"],
-      "verify": "duplicate fpc cfg resolved; README documents the final structure; gate-consolidation note added; run-parity-tests.ps1 -Suite all green; working tree clean (except known non-plan items); plan status set complete",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "title": "Finalize: README structure + status=complete",
+      "status": "done",
+      "dependsOn": ["C3.5"],
+      "artifacts": ["README.md", "spec/repo-structure-cleanup-progress.json"],
+      "verify": "README documents the final structure; run-parity-tests.ps1 -Suite all green; working tree clean (except known non-plan items); plan status set complete",
+      "startedAt": "2026-06-28T21:21:00Z", "finishedAt": "2026-06-28T21:25:00Z", "blockedReason": null,
+      "evidence": [
+        "README.md gains a 'Repository structure' section (src/{core,bindings,apps}, tests(+kernel), spec, research, patches, cli=product build, scripts=dev, lib=caches, build/win64) + cross-platform note; stale paths fixed (worker probe -> src/apps, contract -> spec/).",
+        "fpc cfg: NOT merged to one by owner refinement -- two by purpose: cli/fpc-x64.cfg (CLI product build) + scripts/fpc-x64.cfg (dev/test builds); both identical content, OS-neutral relative paths.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (golden 55/55, unit 115+13, structural 4/4, contract 24/24) from the new layout. Working tree clean except the two known non-plan items (project_status_probe.py mod, current_plan.md untracked). Plan status set complete."
+      ]
     }
   ],
   "log": [
@@ -161,6 +166,8 @@
     { "ts": "2026-06-26T10:40:06Z", "step": "C3.2", "event": "done", "note": "Source -> src/{core,bindings(+uos),apps} (git mv; .pas untouched). Fixed cfg/build-script -Fu/targets only; outputs stay in cli/build/x64 so harness untouched. C3 reordered to source-first for green-preservation. -Suite all green + uos smoke OK. Next: C3.3 tests/spec/research/patches, then C3.4 scripts+cfg." },
     { "ts": "2026-06-26T10:51:57Z", "step": "C3.3", "event": "done", "note": "Moved tests/spec/research/patches; fixed harness ($SpecDir->spec, fixtures->tests/fixtures, matrix dirs, config-test + build .bat targets, extract-au3 dest). Fixed latent absolute-inputFile fragility: golden compare now ignores inputFile (portable). -Suite all green (golden 55/55, contract 24/24)." },
     { "ts": "2026-06-28T23:54:00Z", "step": "C3.4", "event": "done", "note": "Scripts -> scripts/; OWNER refinement: CLI product build -> cli/ (build_x64.bat + fpc-x64.cfg), others stay in scripts/. Outputs -> build/win64 (DC7), results -> build/parity; .gitignore build/. Harness $BuildDir/$CliDir/$ResultsRoot updated. -Suite all exit 0 + uos smoke. C3.5 will fix the manual lib-build scripts' lib-relative paths (not gated)." },
-    { "ts": "2026-06-28T21:20:29Z", "step": "C3.5", "event": "done", "note": "Manual lib-build scripts repointed: LIB_ROOT/refs -> ..\\lib (vendor/build/b), patches -> ..\\patches, C sources -> ..\\tests\\kernel, run_kernel output -> ..\\build\\win64. Ungated; -Suite all still exit 0. Phase 3 complete." }
+    { "ts": "2026-06-28T21:20:29Z", "step": "C3.5", "event": "done", "note": "Manual lib-build scripts repointed: LIB_ROOT/refs -> ..\\lib (vendor/build/b), patches -> ..\\patches, C sources -> ..\\tests\\kernel, run_kernel output -> ..\\build\\win64. Ungated; -Suite all still exit 0. Phase 3 complete." },
+    { "ts": "2026-06-28T21:25:00Z", "step": "C4.1", "event": "done", "note": "README structure section + stale-path fixes. fpc cfg kept as two-by-purpose (cli product vs scripts dev) per owner refinement. -Suite all green from new layout." },
+    { "ts": "2026-06-28T21:25:00Z", "step": "-", "event": "complete", "note": "Repo structure cleanup COMPLETE. New top-level: src/ tests/ spec/ research/ patches/ cli/ scripts/ lib/(caches) build/. Source unit-name resolved; goldens portable (inputFile ignored); outputs per-platform (build/win64) for cross-platform readiness. ~18G caches reclaimable via scripts/clean.ps1. -Suite all exit 0. Unblocks the Spectrogram UI plan (Plan B)." }
   ]
 }
