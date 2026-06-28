@@ -7,6 +7,8 @@ build/
 vendor/
 __pycache__/
 *.pyc
+# transient handover note (kept untracked by owner request)
+spec/current_plan.md
 # research rasters (DC3): ffmpeg BMP regenerable via generate-ffmpeg-reference-packs.ps1;
 # Audacity PNG are manual captures (archive externally). Untracked, kept on disk.
 research/**/*.bmp
