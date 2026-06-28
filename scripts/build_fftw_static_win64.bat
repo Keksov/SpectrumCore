@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 
-set "LIB_ROOT=%~dp0"
+set "LIB_ROOT=%~dp0..\lib\"
 set "MSYS2_ROOT=c:\bin\msys64"
 set "VS_ROOT=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
 set "WINDOWS_KITS_BIN=C:\Program Files (x86)\Windows Kits\10\bin\10.0.19041.0\x64"

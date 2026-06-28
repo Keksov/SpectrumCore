@@ -6,7 +6,7 @@ set "RUNNER_PS1=%LIB_ROOT%run_avtx_phase2_perf_win64.ps1"
 
 if "%~1"=="clean" (
     echo Cleaning AVTX Phase 2 performance artifacts...
-    if exist "%LIB_ROOT%build\avtx-phase2-perf-win64" rmdir /S /Q "%LIB_ROOT%build\avtx-phase2-perf-win64"
+    if exist "%~dp0..\lib\build\avtx-phase2-perf-win64" rmdir /S /Q "%~dp0..\lib\build\avtx-phase2-perf-win64"
     echo Done.
     exit /b 0
 )

@@ -7,10 +7,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$libRoot = $PSScriptRoot
-$buildDir = Join-Path $libRoot 'build\avtx-ffmpeg-tx-parity-win64'
-$ffmpegSource = Join-Path $libRoot 'tests\ffmpeg_tx_vector_dump.c'
-$bridgeSource = Join-Path $libRoot 'tests\avtx_bridge_vector_dump.c'
+$libDir = Join-Path $PSScriptRoot '..\lib'
+$kernelDir = Join-Path $PSScriptRoot '..\tests\kernel'
+$buildDir = Join-Path $libDir 'build\avtx-ffmpeg-tx-parity-win64'
+$ffmpegSource = Join-Path $kernelDir 'ffmpeg_tx_vector_dump.c'
+$bridgeSource = Join-Path $kernelDir 'avtx_bridge_vector_dump.c'
 
 $ffmpegExe = Join-Path $buildDir 'ffmpeg_tx_vector_dump.exe'
 $bridgeExe = Join-Path $buildDir 'avtx_bridge_vector_dump.exe'
@@ -22,10 +23,10 @@ $usrBin = Join-Path $MSYS2Root 'usr\bin'
 $mingwGcc = Join-Path $mingwBin 'gcc.exe'
 $msysGcc = Join-Path $usrBin 'gcc.exe'
 
-$ffmpegInclude = Join-Path $libRoot 'build\ffmpeg-win64\install\include'
-$ffmpegLib = Join-Path $libRoot 'build\ffmpeg-win64\install\lib'
-$avtxInclude = Join-Path $libRoot 'build\avtx-bridge-win64\install\include'
-$avtxLib = Join-Path $libRoot 'build\avtx-bridge-win64\install\lib'
+$ffmpegInclude = Join-Path $libDir 'build\ffmpeg-win64\install\include'
+$ffmpegLib = Join-Path $libDir 'build\ffmpeg-win64\install\lib'
+$avtxInclude = Join-Path $libDir 'build\avtx-bridge-win64\install\include'
+$avtxLib = Join-Path $libDir 'build\avtx-bridge-win64\install\lib'
 
 $caseNames = @(
     'dct-forward',

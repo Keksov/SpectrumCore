@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 
-set "LIB_ROOT=%~dp0"
+set "LIB_ROOT=%~dp0..\lib\"
 set "MSYS2_ROOT=c:\bin\msys64"
 if defined MSYS2_ROOT_OVERRIDE (
     set "MSYS2_ROOT=%MSYS2_ROOT_OVERRIDE%"
@@ -10,7 +10,7 @@ if defined MSYS2_ROOT_OVERRIDE (
 set "SRC_DIR=%LIB_ROOT%vendor\avtx\bridge"
 set "BUILD_DIR=%LIB_ROOT%build\avtx-bridge-win64"
 set "INSTALL_DIR=%BUILD_DIR%\install"
-set "PATCH_DIR=%LIB_ROOT%patches\avtx"
+set "PATCH_DIR=%~dp0..\patches\avtx"
 set "PRISTINE_MANIFEST=%PATCH_DIR%\pristine-sha256.txt"
 for %%I in ("%LIB_ROOT%..") do set "REPO_ROOT=%%~fI"
 set "CMAKE_EXE=%MSYS2_ROOT%\mingw64\bin\cmake.exe"

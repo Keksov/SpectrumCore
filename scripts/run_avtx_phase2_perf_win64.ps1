@@ -7,9 +7,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$libRoot = $PSScriptRoot
-$buildDir = Join-Path $libRoot 'build\avtx-phase2-perf-win64'
-$benchSource = Join-Path $libRoot 'tests\avtx_bridge_perf_bench.c'
+$libDir = Join-Path $PSScriptRoot '..\lib'
+$kernelDir = Join-Path $PSScriptRoot '..\tests\kernel'
+$buildDir = Join-Path $libDir 'build\avtx-phase2-perf-win64'
+$benchSource = Join-Path $kernelDir 'avtx_bridge_perf_bench.c'
 $benchExe = Join-Path $buildDir 'avtx_bridge_perf_bench.exe'
 $benchTsv = Join-Path $buildDir 'avtx_bridge_perf.tsv'
 $summaryJson = Join-Path $buildDir 'avtx_bridge_perf_summary.json'
@@ -18,8 +19,8 @@ $mingwBin = Join-Path $MSYS2Root 'mingw64\bin'
 $usrBin = Join-Path $MSYS2Root 'usr\bin'
 $mingwGcc = Join-Path $mingwBin 'gcc.exe'
 
-$avtxInclude = Join-Path $libRoot 'build\avtx-bridge-win64\install\include'
-$avtxLib = Join-Path $libRoot 'build\avtx-bridge-win64\install\lib'
+$avtxInclude = Join-Path $libDir 'build\avtx-bridge-win64\install\include'
+$avtxLib = Join-Path $libDir 'build\avtx-bridge-win64\install\lib'
 
 function Assert-PathExists {
     param(

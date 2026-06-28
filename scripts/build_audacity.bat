@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 set "SCRIPT_DIR=%~dp0"
-set "LIB_ROOT=%SCRIPT_DIR%"
+set "LIB_ROOT=%SCRIPT_DIR%..\lib\"
 
 set "SRC_DIR=%LIB_ROOT%vendor\audacity\master"
 set "ARTIFACT_ROOT=%LIB_ROOT%build\audacity-win64"
@@ -17,7 +17,7 @@ set "CMAKE_BUILD_TYPE=%BUILD_CONFIG%"
 set "AU4_BUILD_MODE=dev"
 set "AU4_BUILD_CONFIGURATION=app"
 set "APPLY_AUDACITY_PATCHES=1"
-set "AUDACITY_PATCH_FILE=%LIB_ROOT%patches\audacity\0001-winwindowscontroller-undef-error.patch"
+set "AUDACITY_PATCH_FILE=%SCRIPT_DIR%..\patches\audacity\0001-winwindowscontroller-undef-error.patch"
 set "AUDACITY_PATCH_REPO=%SRC_DIR%\muse"
 set "EXPECTED_MOD_SCRIPT_PIPE_DIR=%LIB_ROOT%vendor\audacity\master\au3\modules\scripting\mod-script-pipe"
 set "MOD_SCRIPT_PIPE_DIR=%EXPECTED_MOD_SCRIPT_PIPE_DIR%"

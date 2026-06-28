@@ -5,11 +5,11 @@ set "ROOT_FPC_HOME=%~dp0..\..\VendorsCore\fpc\fpc-main"
 set "ROOT_FPC_BIN=%ROOT_FPC_HOME%\bin\x86_64-win64"
 set "ROOT_FPC_UNITS=%ROOT_FPC_HOME%\units\x86_64-win64"
 set "MSYS2_ROOT=c:\bin\msys64"
-set "FFTW_LIB_DIR=%~dp0build\fftw-static-win64\install\lib"
-set "AVTX_LIB_DIR=%~dp0build\avtx-bridge-win64\install\lib"
+set "FFTW_LIB_DIR=%~dp0..\lib\build\fftw-static-win64\install\lib"
+set "AVTX_LIB_DIR=%~dp0..\lib\build\avtx-bridge-win64\install\lib"
 set "NATIVE_LINK_DEFINE="
-set "OUTPUT_DIR=%~dp0build\x64"
-set "DCU_DIR=%~dp0build\x64\dcu"
+set "OUTPUT_DIR=%~dp0..\build\win64"
+set "DCU_DIR=%~dp0..\build\win64\dcu"
 set "CFG_FILE=%~dp0fpc-x64.cfg"
 set "TEST_SOURCE=%~dp0tests\SpectrumCoreKernelTests.pas"
 
@@ -18,8 +18,8 @@ if defined MSYS2_ROOT_OVERRIDE (
 )
 if /I "%SPECTRUMCORE_ENABLE_NATIVE_LINK%"=="1" (
     set "NATIVE_LINK_DEFINE=-dSPECTRUMCORE_ENABLE_NATIVE_LINK"
-    set "OUTPUT_DIR=%~dp0build\x64\native"
-    set "DCU_DIR=%~dp0build\x64\native\dcu"
+    set "OUTPUT_DIR=%~dp0..\build\win64\native"
+    set "DCU_DIR=%~dp0..\build\win64\native\dcu"
 )
 set "TEST_EXE=%OUTPUT_DIR%\SpectrumCoreKernelTests.exe"
 
@@ -81,7 +81,7 @@ if errorlevel 1 exit /b 1
 
 if "%~1"=="clean" (
     echo Cleaning library test build artifacts...
-    if exist build\x64 rmdir /S /Q build\x64
+    if exist ..\build\win64 rmdir /S /Q ..\build\win64
     echo Done.
     popd
     exit /b 0
