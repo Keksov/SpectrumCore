@@ -125,8 +125,11 @@ the uos smoke + worker build. Final: tree clean (except the known non-plan items
   `cli/build/x64`, harness untouched.)
 - [x] **C3.3 — Move tests + spec + research + patches**; fix harness + extract-au3 paths.
   (Also fixed a latent absolute-`inputFile` fragility: golden compare now ignores it.)
-- [ ] **C3.4 — Move all scripts → `scripts/`** + merge the two `fpc-x64.cfg`; fix
-  `%~dp0`-relative + harness refs; outputs → `build/win64`.
+- [x] **C3.4 — Move scripts → `scripts/`** (CLI product build → `cli/`: `build_x64.bat` +
+  `fpc-x64.cfg`, owner refinement); outputs → `build/win64`; harness refs fixed.
+- [ ] **C3.5 — Fix manual lib-build scripts' paths** (`build_ffmpeg`/`fftw_static`/
+  `avtx_bridge`/`audacity`, `run_kernel_tests`, `run_avtx_*`): `%~dp0build\`→`..\lib\build\`,
+  `%~dp0vendor\`→`..\lib\vendor\`. Not gated by `-Suite all`.
 
 **Phase 4 — Finalize**
 - [ ] **C4.1 — Finalize.** Single `fpc-x64.cfg`; README structure section; gate note;

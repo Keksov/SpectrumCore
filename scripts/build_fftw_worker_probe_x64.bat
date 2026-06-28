@@ -55,7 +55,7 @@ set "PATH=%ROOT_FPC_BIN%;%PATH%"
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
 
-if not exist build\x64\dcu mkdir build\x64\dcu
+if not exist ..\build\win64\dcu mkdir ..\build\win64\dcu
 
 "%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%AVTX_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\src\apps\SpectrumCoreFftwWorkerProbe.pas
 if %ERRORLEVEL% neq 0 (
@@ -64,5 +64,5 @@ if %ERRORLEVEL% neq 0 (
     exit /b %ERRORLEVEL%
 )
 
-echo Build succeeded: build\x64\SpectrumCoreFftwWorkerProbe.exe
+echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
 popd

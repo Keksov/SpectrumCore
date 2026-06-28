@@ -22,7 +22,7 @@ set "PATH=%ROOT_FPC_BIN%;%PATH%"
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
 
-if not exist build\x64\dcu mkdir build\x64\dcu
+if not exist ..\build\win64\dcu mkdir ..\build\win64\dcu
 
 "%FPC%" -n @fpc-x64.cfg -Fu"%UOS_SRC%" ..\tests\SpectrumCoreUosSmoke.pas
 if %ERRORLEVEL% neq 0 (
@@ -32,7 +32,7 @@ if %ERRORLEVEL% neq 0 (
 )
 
 rem dev-only runtime: copy the libsndfile DLL beside the exe
-if exist "%UOS_DLL%" copy /Y "%UOS_DLL%" build\x64\ >nul
+if exist "%UOS_DLL%" copy /Y "%UOS_DLL%" ..\build\win64\ >nul
 
-echo Build succeeded: build\x64\SpectrumCoreUosSmoke.exe
+echo Build succeeded: ..\build\win64\SpectrumCoreUosSmoke.exe
 popd

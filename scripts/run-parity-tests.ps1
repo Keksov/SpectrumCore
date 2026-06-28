@@ -32,12 +32,13 @@ Set-StrictMode -Version Latest
 
 # --- Path anchors (relative to this script) ---
 $ScriptDir    = $PSScriptRoot
-$CliDir       = Split-Path -Parent $ScriptDir
-$RepoRoot     = Split-Path -Parent $CliDir
+$RepoRoot     = Split-Path -Parent $ScriptDir
 $KkRoot       = Split-Path -Parent $RepoRoot
+$BuildDir     = Join-Path $RepoRoot 'build/win64'
+$CliDir       = Join-Path $RepoRoot 'cli'
 $SpecDir      = Join-Path $RepoRoot 'spec'
 $ProgressJson = Join-Path $SpecDir 'showspectrum-cli-progress.json'
-$ResultsRoot  = Join-Path $CliDir 'tmp/parity'
+$ResultsRoot  = Join-Path $RepoRoot 'build/parity'
 $Stamp        = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $ResultsDir   = Join-Path $ResultsRoot $Stamp
 $FpcBin       = Join-Path $KkRoot 'VendorsCore/fpc/fpc-main/bin/x86_64-win64'
@@ -164,17 +165,17 @@ function Invoke-UnitSuite {
     Write-Head 'suite: unit'
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
-    $exe = Join-Path $CliDir 'build/x64/SpectrumCoreCliTests.exe'
+    $exe = Join-Path $BuildDir 'SpectrumCoreCliTests.exe'
 
     $total++
     if (-not (Test-Path -LiteralPath $FpcExe)) {
         $fail.Add("fpc compiler not found: $FpcExe")
     } else {
-        New-Item -Force -ItemType Directory -Path (Join-Path $CliDir 'build/x64/dcu') | Out-Null
+        New-Item -Force -ItemType Directory -Path (Join-Path $BuildDir 'dcu') | Out-Null
         $oldPath = $env:PATH
         $env:PATH = "$FpcBin;$env:PATH"
         $buildCode = 1
-        Push-Location $CliDir
+        Push-Location $ScriptDir
         try {
             & $FpcExe -n '@fpc-x64.cfg' '..\tests\SpectrumCoreCliTests.pas' 2>&1 | ForEach-Object { Write-Host $_ }
             $buildCode = $LASTEXITCODE
@@ -198,9 +199,9 @@ function Invoke-UnitSuite {
 
     # S4.1: FFTW-linked streaming-vs-batch integration test
     $total++
-    $streamExe = Join-Path $CliDir 'build/x64/SpectrumCoreStreamTests.exe'
+    $streamExe = Join-Path $BuildDir 'SpectrumCoreStreamTests.exe'
     $streamFx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
-    & (Join-Path $CliDir 'build_stream_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+    & (Join-Path $ScriptDir 'build_stream_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) {
         $fail.Add("stream test build failed (exit $LASTEXITCODE)")
     } elseif (-not (Test-Path -LiteralPath $streamExe)) {
@@ -253,7 +254,7 @@ function Invoke-ContractSuite {
     Write-Head 'suite: contract'
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
-    $exe = Join-Path $CliDir 'build/x64/SpectrumCoreFftwWorkerProbe.exe'
+    $exe = Join-Path $BuildDir 'SpectrumCoreFftwWorkerProbe.exe'
     $fixture = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
     $total++
@@ -263,7 +264,7 @@ function Invoke-ContractSuite {
     }
 
     $total++
-    $bat = Join-Path $CliDir 'build_fftw_worker_probe_x64.bat'
+    $bat = Join-Path $ScriptDir 'build_fftw_worker_probe_x64.bat'
     if (-not (Test-Path -LiteralPath $bat)) {
         $fail.Add("worker build script missing: $bat")
     } else {
@@ -276,7 +277,7 @@ function Invoke-ContractSuite {
         $abs = (Resolve-Path -LiteralPath $fixture).Path
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $exe
-        $psi.WorkingDirectory = $CliDir
+        $psi.WorkingDirectory = $ScriptDir
         $psi.UseShellExecute = $false
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardOutput = $true
@@ -301,7 +302,7 @@ function Invoke-ContractSuite {
             # --- S1.3 cross-check: worker get-tile (raw magnitude, lin/full bins) == one-shot --scale linear frames.
             #     Proves the one-shot and the worker share one compute core (analysis 'c1' is open on the
             #     same fixture/window/hop with default fscale=lin, data=magnitude, range [0,Nyquist]). ---
-            $osExe = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+            $osExe = Join-Path $BuildDir 'SpectrumCore.exe'
             & (Join-Path $CliDir 'build_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
             if ($LASTEXITCODE -ne 0) {
                 $total++; $fail.Add('crosscheck: one-shot build failed')
@@ -560,7 +561,7 @@ function Invoke-GoldenSuite([bool]$Update) {
         return (New-SuiteResult 'golden' 'pass' 0 0 $fail $extra)
     }
 
-    $oneShot = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+    $oneShot = Join-Path $BuildDir 'SpectrumCore.exe'
     $anyGolden = @($cases | Where-Object { Test-Path -LiteralPath (Join-Path $RepoRoot (Join-Path $matrix.goldenDir $_.golden)) }).Count -gt 0
     if ($Update -or $anyGolden) {
         $total++
@@ -694,7 +695,7 @@ function Invoke-StructuralSuite {
     Write-Head 'suite: structural'
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
-    $oneShot = Join-Path $CliDir 'build/x64/SpectrumCore.exe'
+    $oneShot = Join-Path $BuildDir 'SpectrumCore.exe'
     $fx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
     if (-not (Test-Path -LiteralPath $oneShot)) {
@@ -725,10 +726,10 @@ function Invoke-StructuralSuite {
 
     # S4.1: streaming memory probe -- process a multi-minute fixture with the
     # streaming path alone (bounded O(window+bins) regardless of duration).
-    $streamExe = Join-Path $CliDir 'build/x64/SpectrumCoreStreamTests.exe'
+    $streamExe = Join-Path $BuildDir 'SpectrumCoreStreamTests.exe'
     $ffmpeg = Join-Path $RepoRoot 'lib/build/ffmpeg-win64/install/bin/ffmpeg.exe'
     if ((Test-Path -LiteralPath $streamExe) -and (Test-Path -LiteralPath $ffmpeg)) {
-        $longDir = Join-Path $CliDir 'tmp'
+        $longDir = Join-Path $RepoRoot 'build/tmp'
         New-Item -Force -ItemType Directory -Path $longDir | Out-Null
         $longWav = Join-Path $longDir 'longfix_120s.wav'
         if (-not (Test-Path -LiteralPath $longWav)) {
