@@ -213,6 +213,20 @@ function Invoke-UnitSuite {
         if ($LASTEXITCODE -ne 0) { $fail.Add("streaming-vs-batch test failed (exit $LASTEXITCODE)") }
     }
 
+    # WA3.1: unified audio-reader test (wav/flac/ogg/mp3/opus decode; flac == wav bit-exact)
+    $total++
+    $audioExe = Join-Path $BuildDir 'SpectrumCoreAudioReaderTests.exe'
+    $audioFxDir = Join-Path $RepoRoot 'tests/fixtures'
+    & (Join-Path $ScriptDir 'build_audio_reader_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        $fail.Add("audio-reader test build failed (exit $LASTEXITCODE)")
+    } elseif (-not (Test-Path -LiteralPath $audioExe)) {
+        $fail.Add('audio-reader test exe not produced')
+    } else {
+        & $audioExe (Resolve-Path -LiteralPath $audioFxDir).Path 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { $fail.Add("audio-reader test failed (exit $LASTEXITCODE)") }
+    }
+
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'unit' $status ($total - $fail.Count) $total $fail $null)
 }
@@ -474,6 +488,24 @@ function Invoke-ContractSuite {
             elseif ([int]$reZp.fftLength -ne 4096) { $fail.Add("B3.2: fftLength $($reZp.fftLength) != 4096 (window 2048 x pad 2)") }
             elseif ([int]$reZp.binCount -ne 2049) { $fail.Add("B3.2: binCount $($reZp.binCount) != 2049 (= 2N-1)") }
             else { Write-Host ("  B3.2: worker zeroPaddingFactor=2 -> fftLength {0}, binCount {1}" -f $reZp.fftLength, $reZp.binCount) }
+
+            # --- B4 (WA3.1): non-WAV input formats decode in the worker (flac/mp3/opus) ---
+            foreach ($fmt in @(@{ ext = 'flac' }, @{ ext = 'mp3' }, @{ ext = 'opus' })) {
+                $ffile = Join-Path $RepoRoot ('tests/fixtures/sine440_1s_mono_44k.' + $fmt.ext)
+                $total++
+                if (-not (Test-Path -LiteralPath $ffile)) { $fail.Add("B4 $($fmt.ext): fixture missing"); continue }
+                $fabs = (Resolve-Path -LiteralPath $ffile).Path
+                $ofmt = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $fabs; window = 2048; hop = 512; channel = 0 })
+                $total++; Assert-WorkerResponse $ofmt ("open-" + $fmt.ext) @('sampleRate', 'frameCount', 'binCount') $fail
+                $total++
+                $aqf = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'area-query'; analysisId = 'c1'; timeStartSec = 0.4; timeEndSec = 0.6; freqStartHz = 380.0; freqEndHz = 520.0 })
+                if (($null -ne $ofmt) -and ($ofmt.ok -eq $true) -and ([int]$ofmt.frameCount -gt 0) -and ($null -ne $aqf) -and ($aqf.ok -eq $true) -and ([math]::Abs([double]$aqf.peakFreqHz - 440.0) -le 25.0)) {
+                    Write-Host ("  B4 {0}: open ok (rate {1}, {2} frames); 440 Hz tone peak {3:N1} Hz" -f $fmt.ext, $ofmt.sampleRate, $ofmt.frameCount, [double]$aqf.peakFreqHz)
+                } else {
+                    $pk = if ($null -ne $aqf) { $aqf.peakFreqHz } else { '<none>' }
+                    $fail.Add("B4 $($fmt.ext): tone peak $pk not ~440 or open failed")
+                }
+            }
 
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $cl) 'close-analysis' @('analysisId') $fail

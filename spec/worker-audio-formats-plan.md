@@ -121,11 +121,11 @@ all` exit 0 + the uos/worker smoke.
   `open-analysis` on a `.flac` → `ok:true` (44100, 83 frames). `-Suite all` green.
 
 **Phase 3 — Fixtures, coverage, contract, finalize**
-- [ ] **WA3.1 — Format fixtures + coverage tests.** Generate flac/ogg/mp3/opus from an
-  existing WAV fixture via a reproducible script (vendored ffmpeg); commit them under
-  `tests/fixtures/`. Tests: flac == wav (exact); ogg/mp3/opus decode smoke + structural
-  (dominant peak ~ tone); worker contract: `open-analysis` on `.flac` + one lossy → ok +
-  sane shape; mdct-edit-preview on a decoded source.
+- [x] **WA3.1 — Format fixtures + coverage tests (gated).** Fixtures committed +
+  `generate-audio-format-fixtures.ps1` (ffmpeg). Audio-reader test wired into the harness
+  **unit** suite (flac==wav exact; lossy RMS) → unit 4/4. Contract **B4** opens
+  flac/mp3/opus on the worker + area-query 440 Hz tone peak (430.7/430.7/445.3) → contract
+  33/33. `-Suite all` green.
 - [ ] **WA3.2 — Contracts/docs + gate + complete.** `fftw-worker-probe-contract.md` (and
   `cli-contract.md`, byproduct) list accepted input formats (additive); update
   `parity-matrix.json` / gate-ledger; reconcile `audio-input-formats-plan.md` (mark

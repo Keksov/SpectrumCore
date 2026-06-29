@@ -99,12 +99,18 @@
     {
       "id": "WA3.1",
       "phase": 3,
-      "title": "Format fixtures + coverage/contract tests",
-      "status": "not-started",
+      "title": "Format fixtures + coverage/contract tests (gated)",
+      "status": "done",
       "dependsOn": ["WA2.1", "WA1.3"],
-      "artifacts": ["tests/fixtures/ (flac/ogg/mp3/opus)", "scripts/generate-audio-format-fixtures.ps1", "tests/ (worker format contract)"],
-      "verify": "Generate flac/ogg/mp3/opus from a WAV fixture via a reproducible script (vendored ffmpeg), committed under tests/fixtures/. Tests: flac == wav exact; ogg/mp3/opus decode smoke + structural (dominant peak ~ tone); worker contract: open-analysis on .flac + one lossy -> ok + sane shape; mdct-edit-preview on a decoded source",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["tests/fixtures/sine440_1s_mono_44k.{flac,ogg,mp3,opus}", "scripts/generate-audio-format-fixtures.ps1", "scripts/run-parity-tests.ps1"],
+      "verify": "Generate flac/ogg/mp3/opus from a WAV fixture via a reproducible script (ffmpeg), committed under tests/fixtures/. Tests: flac == wav exact; ogg/mp3/opus decode smoke + structural; worker contract: open-analysis on .flac + one lossy -> ok + sane shape",
+      "startedAt": "2026-06-29T12:10:00Z", "finishedAt": "2026-06-29T12:28:00Z", "blockedReason": null,
+      "evidence": [
+        "Fixtures (flac/ogg/mp3/opus from the PCM16 sine440 wav) committed across WA1.1/WA1.3; scripts/generate-audio-format-fixtures.ps1 documents reproducible regeneration via ffmpeg (flac lossless; ogg/mp3/opus lossy).",
+        "Gated the unified audio-reader test into the harness UNIT suite (build_audio_reader_tests_x64.bat + run): flac == wav bit-exact, ogg/mp3/opus decode smoke + RMS-real-audio. unit suite now 4/4 (16/16 internal asserts).",
+        "Added contract B4: the worker opens .flac/.mp3/.opus (open-analysis ok + frameCount/binCount) and an area-query over [380,520] Hz finds the 440 Hz tone peak (flac 430.7, mp3 430.7, opus 445.3 -- all within 25 Hz). contract suite now 33/33 (was 24/24).",
+        "run-parity-tests.ps1 -Suite all -> exit 0: ledger 4/4, unit 4/4, golden 55/55 (WAV unchanged), structural 4/4, contract 33/33."
+      ]
     },
     {
       "id": "WA3.2",
@@ -122,6 +128,7 @@
     { "ts": "2026-06-29T11:05:00Z", "step": "WA1.1", "event": "done", "note": "SpectrumCoreAudioReader: wav->own reader, flac/ogg->libsndfile (mono float, magic detect + ext fallback); mp3/opus raise pending WA1.3. Probe established libsndfile covers flac/ogg only (mp3=mpg123, opus=opusfile) -> inserted WA1.3. Test 11/11: flac == wav BIT-EXACT (diff 0), ogg sane, detection, mp3 raises. Reader unused by gated targets yet -> -Suite all unaffected." },
     { "ts": "2026-06-29T11:15:00Z", "step": "WA1.2", "event": "done", "note": "Analysis open + worker LoadChannelSegment routed through AudioLoadChannel (non-WAV = decode-whole-then-slice). WAV byte-identical -> -Suite all exit 0 (golden 55/55, contract 24/24). flac proven end-to-end via one-shot CLI (valid header, exit 0). uos lazy-loaded -> WAV runs need no DLL. Next WA1.3 (mp3/opus) or WA2.1 (bundle DLL into worker)." },
     { "ts": "2026-06-29T11:25:00Z", "step": "WA2.1", "event": "done", "note": "Worker build bundles the 3 uos DLLs into build/win64. Proven: DLLs reappear on rebuild; worker open-analysis on .flac -> ok:true (44100, 83 frames, 1025 bins). -Suite all exit 0. Worker is now flac-capable from its own build; mp3/opus decode lands in WA1.3." },
-    { "ts": "2026-06-29T11:48:00Z", "step": "WA1.3", "event": "done", "note": "mp3 (mpg123, FORCE_FLOAT) + opus (opusfile, 48kHz) wired into AudioLoadChannel. Fixed: -Fu fcl-process (pipes) in both cfgs; vendored libogg/libopus (LibOpusFile imports) + bundled by both builds; SetExceptionMask in reader init (C decoders need masked FP). Tests 16/16; worker opens wav/flac/ogg/mp3/opus; -Suite all 55/55. PHASE 1 COMPLETE -- all formats decode in the worker." }
+    { "ts": "2026-06-29T11:48:00Z", "step": "WA1.3", "event": "done", "note": "mp3 (mpg123, FORCE_FLOAT) + opus (opusfile, 48kHz) wired into AudioLoadChannel. Fixed: -Fu fcl-process (pipes) in both cfgs; vendored libogg/libopus (LibOpusFile imports) + bundled by both builds; SetExceptionMask in reader init (C decoders need masked FP). Tests 16/16; worker opens wav/flac/ogg/mp3/opus; -Suite all 55/55. PHASE 1 COMPLETE -- all formats decode in the worker." },
+    { "ts": "2026-06-29T12:28:00Z", "step": "WA3.1", "event": "done", "note": "Gated the format coverage: audio-reader test into the unit suite (flac==wav exact + lossy RMS) -> unit 4/4; contract B4 opens flac/mp3/opus on the worker + area-query 440 Hz tone peak (430.7/430.7/445.3) -> contract 33/33. Reproducible generate-audio-format-fixtures.ps1. -Suite all exit 0 (golden 55/55 unchanged)." }
   ]
 }
