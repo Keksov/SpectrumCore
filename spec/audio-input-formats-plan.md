@@ -1,6 +1,10 @@
 # SpectrumCore Audio Input Formats Plan (flac / ogg / mp3 / opus via uos)
 
-Status: **active**
+Status: **superseded (worker scope)** — F1.x/F2.x are delivered by
+[worker-audio-formats-plan.md](worker-audio-formats-plan.md) (the unified
+`SpectrumCoreAudioReader` decodes flac/ogg/mp3/opus through the analysis core, the worker,
+and the one-shot CLI; gated in `-Suite all`). F0.1/F0.2 here remain the historical record;
+the uos-path note below is stale (uos now lives in `SpectrumCore/src/bindings/uos`).
 Created: 2026-06-25
 Authoritative progress ledger: [audio-input-formats-progress.json](audio-input-formats-progress.json)
 

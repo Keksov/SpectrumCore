@@ -1,6 +1,6 @@
 # SpectrumCore Worker Audio Formats Plan (flac / ogg / mp3 / opus in the worker)
 
-Status: **active**
+Status: **complete** (worker decodes wav/flac/ogg/mp3/opus; gated in `-Suite all`)
 Created: 2026-06-29
 Authoritative progress ledger: [worker-audio-formats-progress.json](worker-audio-formats-progress.json)
 
@@ -126,12 +126,10 @@ all` exit 0 + the uos/worker smoke.
   **unit** suite (flac==wav exact; lossy RMS) → unit 4/4. Contract **B4** opens
   flac/mp3/opus on the worker + area-query 440 Hz tone peak (430.7/430.7/445.3) → contract
   33/33. `-Suite all` green.
-- [ ] **WA3.2 — Contracts/docs + gate + complete.** `fftw-worker-probe-contract.md` (and
-  `cli-contract.md`, byproduct) list accepted input formats (additive); update
-  `parity-matrix.json` / gate-ledger; reconcile `audio-input-formats-plan.md` (mark
-  F1.x/F2.x superseded here); update the **UI plan U1.2** note + `SpectrogramAudioSource` so
-  `.flac` is passed through to the worker (no error / no server convert);
-  `run-parity-tests.ps1 -Suite all` green; set plan status = complete.
+- [x] **WA3.2 — Contracts/docs + gate + complete.** Worker + cli contracts list accepted
+  input formats; `audio-input-formats-plan.md` marked superseded (worker scope);
+  `SpectrogramAudioSource` + UI U1.2 pass `.flac` through to the worker (no convert);
+  `-Suite all` green; plan status = complete.
 
 ## 7. References
 

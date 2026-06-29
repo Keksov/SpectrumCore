@@ -10,7 +10,7 @@ SpectrumCore.exe [options]
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `--input <path>` | string | required | Input audio file (WAV PCM 16/32-bit) |
+| `--input <path>` | string | required | Input audio file: WAV (PCM 16/32-bit) or flac/ogg/mp3/opus (decoded via the bundled uos DLLs; format auto-detected). flac is lossless; ogg/mp3/opus are lossy; opus decodes at 48 kHz |
 | `--window <n>` | integer | 2048 | FFT window size (must be power of 2; range: 256–16384) |
 | `--zero-padding <n>` | integer | 1 | Zero-padding factor; FFT length = `window * n` (Audacity parity; finer bin spacing) |
 | `--hop <n>` | integer | 512 | Hop size in samples (must be ≤ window) |

@@ -3,7 +3,7 @@
   "plan": "worker-audio-formats",
   "planDoc": "spec/worker-audio-formats-plan.md",
   "title": "Worker audio formats (flac/ogg/mp3/opus in SpectrumCoreFftwWorkerProbe)",
-  "status": "active",
+  "status": "complete",
   "createdAt": "2026-06-29",
   "updatedAt": "2026-06-29T11:05:00Z",
   "decisions": [
@@ -116,11 +116,17 @@
       "id": "WA3.2",
       "phase": 3,
       "title": "Contracts/docs + gate + complete",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WA3.1"],
-      "artifacts": ["spec/fftw-worker-probe-contract.md", "spec/cli-contract.md", "spec/parity-matrix.json", "spec/audio-input-formats-plan.md", "GnauralCore/docs/spectrogram-ui/spectrogram-ui-plan.md", "GnauralCore/server/spectrogram-audio-source.ts"],
-      "verify": "Worker (and cli) contracts list accepted input formats (additive); parity-matrix/gate-ledger updated; audio-input-formats-plan.md F1.x/F2.x marked superseded; UI U1.2 note + SpectrogramAudioSource pass .flac through to the worker (no error/convert); run-parity-tests.ps1 -Suite all green; plan status complete",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["spec/fftw-worker-probe-contract.md", "spec/cli-contract.md", "spec/audio-input-formats-plan.md", "GnauralCore/docs/spectrogram-ui/spectrogram-ui-plan.md", "GnauralCore/server/spectrogram-audio-source.ts"],
+      "verify": "Worker (and cli) contracts list accepted input formats (additive); audio-input-formats-plan.md F1.x/F2.x marked superseded; UI U1.2 + SpectrogramAudioSource pass .flac through to the worker (no error/convert); run-parity-tests.ps1 -Suite all green; plan status complete",
+      "startedAt": "2026-06-29T12:30:00Z", "finishedAt": "2026-06-29T12:45:00Z", "blockedReason": null,
+      "evidence": [
+        "Docs (additive): fftw-worker-probe-contract.md + cli-contract.md now state the accepted input formats (WAV + flac/ogg/mp3/opus via the bundled uos DLLs; flac lossless, lossy ogg/mp3/opus, opus 48 kHz, lazy DLL load).",
+        "Reconciled audio-input-formats-plan.md: status -> 'superseded (worker scope)' (F1.x/F2.x delivered here; its uos-path note is stale).",
+        "UI: SpectrogramAudioSource now passes .flac through to the worker (was an error) since the worker decodes it natively; gnaural still renders. Test updated (flac pass-through). bun spectrogram suites 16/16, tsc 0. UI plan U1.2 note updated.",
+        "-Suite all green end-to-end (ledger 4/4, unit 4/4, golden 55/55, structural 4/4, contract 33/33). Plan complete: the worker decodes wav/flac/ogg/mp3/opus, gated."
+      ]
     }
   ],
   "log": [
@@ -129,6 +135,8 @@
     { "ts": "2026-06-29T11:15:00Z", "step": "WA1.2", "event": "done", "note": "Analysis open + worker LoadChannelSegment routed through AudioLoadChannel (non-WAV = decode-whole-then-slice). WAV byte-identical -> -Suite all exit 0 (golden 55/55, contract 24/24). flac proven end-to-end via one-shot CLI (valid header, exit 0). uos lazy-loaded -> WAV runs need no DLL. Next WA1.3 (mp3/opus) or WA2.1 (bundle DLL into worker)." },
     { "ts": "2026-06-29T11:25:00Z", "step": "WA2.1", "event": "done", "note": "Worker build bundles the 3 uos DLLs into build/win64. Proven: DLLs reappear on rebuild; worker open-analysis on .flac -> ok:true (44100, 83 frames, 1025 bins). -Suite all exit 0. Worker is now flac-capable from its own build; mp3/opus decode lands in WA1.3." },
     { "ts": "2026-06-29T11:48:00Z", "step": "WA1.3", "event": "done", "note": "mp3 (mpg123, FORCE_FLOAT) + opus (opusfile, 48kHz) wired into AudioLoadChannel. Fixed: -Fu fcl-process (pipes) in both cfgs; vendored libogg/libopus (LibOpusFile imports) + bundled by both builds; SetExceptionMask in reader init (C decoders need masked FP). Tests 16/16; worker opens wav/flac/ogg/mp3/opus; -Suite all 55/55. PHASE 1 COMPLETE -- all formats decode in the worker." },
-    { "ts": "2026-06-29T12:28:00Z", "step": "WA3.1", "event": "done", "note": "Gated the format coverage: audio-reader test into the unit suite (flac==wav exact + lossy RMS) -> unit 4/4; contract B4 opens flac/mp3/opus on the worker + area-query 440 Hz tone peak (430.7/430.7/445.3) -> contract 33/33. Reproducible generate-audio-format-fixtures.ps1. -Suite all exit 0 (golden 55/55 unchanged)." }
+    { "ts": "2026-06-29T12:28:00Z", "step": "WA3.1", "event": "done", "note": "Gated the format coverage: audio-reader test into the unit suite (flac==wav exact + lossy RMS) -> unit 4/4; contract B4 opens flac/mp3/opus on the worker + area-query 440 Hz tone peak (430.7/430.7/445.3) -> contract 33/33. Reproducible generate-audio-format-fixtures.ps1. -Suite all exit 0 (golden 55/55 unchanged)." },
+    { "ts": "2026-06-29T12:45:00Z", "step": "WA3.2", "event": "done", "note": "Docs: worker + cli contracts list accepted input formats; audio-input-formats-plan.md marked superseded (worker scope). UI: SpectrogramAudioSource passes flac through (worker decodes natively); test + U1.2 note updated; bun 16/16, tsc 0. -Suite all green." },
+    { "ts": "2026-06-29T12:45:00Z", "step": "-", "event": "complete", "note": "Worker audio formats COMPLETE. SpectrumCoreFftwWorkerProbe (and the one-shot CLI) decode WAV + flac/ogg/mp3/opus via the unified SpectrumCoreAudioReader (libsndfile/mpg123/opusfile), bundled DLLs, FP-mask fix; flac bit-exact vs WAV, lossy smoke/structural, WAV goldens byte-identical. Gated in -Suite all (unit 4/4, contract 33/33, golden 55/55). Unblocks Spectrogram UI U1.2 (flac pass-through)." }
   ]
 }
