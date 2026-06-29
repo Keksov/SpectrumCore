@@ -131,6 +131,7 @@ implementation
 uses
   Math,
   SpectrumCoreWavReader,
+  SpectrumCoreAudioReader,
   SpectrumCoreFftw3f,
   SpectrumCorePitchEac;
 
@@ -371,7 +372,7 @@ begin
   Plan := nil;
 
   try
-    Samples := WavLoadChannel(FInputPath, FChannelIdx, WavInfo, FSampleCount);
+    Samples := AudioLoadChannel(FInputPath, FChannelIdx, WavInfo, FSampleCount);
     if Samples = nil then
       raise Exception.Create('FFTW analysis: failed to load audio samples');
     if FSampleCount < FWindowSize then

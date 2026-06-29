@@ -16,6 +16,7 @@ uses
   SpectrumCoreAnalysisConfig,
   SpectrumCoreFftwAnalysis,
   SpectrumCoreWavReader,
+  SpectrumCoreAudioReader,
   SpectrumCoreFftw3f,
   SpectrumCoreViewportCache,
   SpectrumCoreOverview,
@@ -863,9 +864,27 @@ var
   FrameIdx: Integer;
   FramesRead: Integer;
   Opened: Boolean;
+  WholeBuf: PSingle;
+  WholeCount: Int64;
 begin
   if ASampleCount <= 0 then
     raise Exception.Create('mdct-edit-preview sampleCount must be > 0');
+
+  { Non-WAV (flac/ogg/...): decode the whole channel via the unified reader, then slice. }
+  if DetectAudioFormat(APath) <> afkWav then
+  begin
+    WholeBuf := AudioLoadChannel(APath, AChannelIdx, WavInfo, WholeCount);
+    try
+      if (AStartSample < 0) or (AStartSample + ASampleCount > WholeCount) then
+        raise Exception.Create('mdct-edit-preview requested sample window is out of range');
+      SetLength(Result, ASampleCount);
+      for FrameIdx := 0 to ASampleCount - 1 do
+        Result[FrameIdx] := (WholeBuf + AStartSample + FrameIdx)^;
+    finally
+      FreeMem(WholeBuf);
+    end;
+    Exit;
+  end;
 
   Opened := False;
   try

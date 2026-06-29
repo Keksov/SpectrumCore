@@ -104,9 +104,9 @@ all` exit 0 + the uos/worker smoke.
   MPEG-sync) with extension fallback; mp3/opus dispatch raises until WA1.3. Test
   ([SpectrumCoreAudioReaderTests.pas](../tests/SpectrumCoreAudioReaderTests.pas)): **flac == wav
   bit-exact (max diff 0)**, ogg decodes sane, detection, mp3 raises — 11/11.
-- [ ] **WA1.2 — Route both input sites through it.** Replace the `WavLoadChannel` calls in
-  `SpectrumCoreFftwAnalysis` (open) and the worker `LoadChannelSegment` (mdct re-read) with
-  `AudioLoadChannel`. WAV behaviour byte-identical (goldens unchanged).
+- [x] **WA1.2 — Route both input sites through it.** Analysis open + worker
+  `LoadChannelSegment` (non-WAV → decode-whole-then-slice) now call `AudioLoadChannel`. WAV
+  byte-identical (`-Suite all` green); **flac proven end-to-end** via the one-shot CLI.
 - [ ] **WA1.3 — mp3 (mpg123) + opus (opusfile) in the reader.** Add the two decode flows to
   `SpectrumCoreAudioReader` behind the same `AudioLoadChannel` dispatch; lossy → smoke +
   structural only (no exact compare). Extends WA1.1's test program.

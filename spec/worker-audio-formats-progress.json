@@ -52,11 +52,17 @@
       "id": "WA1.2",
       "phase": 1,
       "title": "Route analysis + worker input through AudioLoadChannel",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WA1.1"],
       "artifacts": ["src/core/SpectrumCoreFftwAnalysis.pas", "src/apps/SpectrumCoreFftwWorkerProbe.pas"],
       "verify": "Replace WavLoadChannel calls at SpectrumCoreFftwAnalysis open and the worker LoadChannelSegment (mdct re-read) with AudioLoadChannel; WAV behaviour byte-identical (goldens unchanged); -Suite all green",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-06-29T11:08:00Z", "finishedAt": "2026-06-29T11:15:00Z", "blockedReason": null,
+      "evidence": [
+        "Analysis open (SpectrumCoreFftwAnalysis.pas:374) WavLoadChannel -> AudioLoadChannel (clean 1:1, whole channel). Worker LoadChannelSegment (mdct re-read) gains a non-WAV branch: decode the whole channel via AudioLoadChannel then slice [AStartSample, ASampleCount]; the efficient WAV seek/read path is unchanged. Both units now `uses SpectrumCoreAudioReader`.",
+        "WAV is byte-identical: AudioLoadChannel dispatches wav -> WavLoadChannel (same code), so goldens unchanged. uos is loaded lazily (sf_Load only inside the non-WAV decode), so WAV-only runs need no DLL at runtime; the cfg already has -Fu src/bindings/uos so all builds compile.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (golden 55/55, unit 115+13, structural 4/4, contract 24/24 -- all WAV, unchanged).",
+        "flac end-to-end PROOF: SpectrumCore.exe --input sine440_1s_mono_44k.flac --window 2048 --hop 512 --format jsonl -> exit 0, valid header (sampleRate 44100, binCount 1025, inputFile=...flac) with the libsndfile DLL present in build/win64. The analysis core now decodes flac/ogg; the worker does too once its build bundles the DLL (WA2.1)."
+      ]
     },
     {
       "id": "WA1.3",
@@ -101,6 +107,7 @@
   ],
   "log": [
     { "ts": "2026-06-29T00:00:00Z", "step": "WA0.1", "event": "done", "note": "Worker-focused audio-formats plan + ledger created. Unified SpectrumCoreAudioReader (wav own reader; flac/ogg/mp3/opus via in-repo uos), routed through both worker input sites; worker build links uos + bundles win64 DLLs; flac exact vs wav, lossy smoke/structural, WAV goldens untouched. Supersedes the worker scope of audio-input-formats-plan.md. Unblocks Spectrogram UI U1.2 (worker-native flac)." },
-    { "ts": "2026-06-29T11:05:00Z", "step": "WA1.1", "event": "done", "note": "SpectrumCoreAudioReader: wav->own reader, flac/ogg->libsndfile (mono float, magic detect + ext fallback); mp3/opus raise pending WA1.3. Probe established libsndfile covers flac/ogg only (mp3=mpg123, opus=opusfile) -> inserted WA1.3. Test 11/11: flac == wav BIT-EXACT (diff 0), ogg sane, detection, mp3 raises. Reader unused by gated targets yet -> -Suite all unaffected." }
+    { "ts": "2026-06-29T11:05:00Z", "step": "WA1.1", "event": "done", "note": "SpectrumCoreAudioReader: wav->own reader, flac/ogg->libsndfile (mono float, magic detect + ext fallback); mp3/opus raise pending WA1.3. Probe established libsndfile covers flac/ogg only (mp3=mpg123, opus=opusfile) -> inserted WA1.3. Test 11/11: flac == wav BIT-EXACT (diff 0), ogg sane, detection, mp3 raises. Reader unused by gated targets yet -> -Suite all unaffected." },
+    { "ts": "2026-06-29T11:15:00Z", "step": "WA1.2", "event": "done", "note": "Analysis open + worker LoadChannelSegment routed through AudioLoadChannel (non-WAV = decode-whole-then-slice). WAV byte-identical -> -Suite all exit 0 (golden 55/55, contract 24/24). flac proven end-to-end via one-shot CLI (valid header, exit 0). uos lazy-loaded -> WAV runs need no DLL. Next WA1.3 (mp3/opus) or WA2.1 (bundle DLL into worker)." }
   ]
 }
