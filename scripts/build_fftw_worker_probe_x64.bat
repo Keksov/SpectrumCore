@@ -69,6 +69,8 @@ rem dev-only runtime: bundle the uos decoder DLLs beside the worker exe (WA2.1)
 if exist "%UOS_DLL_DIR%\LibSndFile-64.dll"  copy /Y "%UOS_DLL_DIR%\LibSndFile-64.dll"  ..\build\win64\ >nul
 if exist "%UOS_DLL_DIR%\LibMpg123-64.dll"   copy /Y "%UOS_DLL_DIR%\LibMpg123-64.dll"   ..\build\win64\ >nul
 if exist "%UOS_DLL_DIR%\LibOpusFile-64.dll" copy /Y "%UOS_DLL_DIR%\LibOpusFile-64.dll" ..\build\win64\ >nul
+if exist "%UOS_DLL_DIR%\libopus.dll"        copy /Y "%UOS_DLL_DIR%\libopus.dll"        ..\build\win64\ >nul
+if exist "%UOS_DLL_DIR%\libogg.dll"         copy /Y "%UOS_DLL_DIR%\libogg.dll"         ..\build\win64\ >nul
 
 echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
 popd

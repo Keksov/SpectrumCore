@@ -3,11 +3,12 @@ program SpectrumCoreAudioReaderTests;
   WA1.1 tests for the unified SpectrumCoreAudioReader:
     - format detection (wav/flac/ogg by magic; mp3/opus by extension fallback),
     - flac decodes bit-exact to the equivalent 16-bit WAV (lossless),
-    - ogg/vorbis decodes with a sane rate/length (lossy: no exact compare),
-    - mp3/opus dispatch raises until WA1.3.
+    - ogg/vorbis, mp3, opus decode with a sane rate/length + non-trivial RMS
+      (lossy: no exact compare).
 
   Usage: SpectrumCoreAudioReaderTests <fixturesDir>
-  Needs LibSndFile-64.dll beside the exe (the build script copies it).
+  Needs the uos DLLs (LibSndFile-64 / LibMpg123-64 / LibOpusFile-64) beside the exe
+  (the build script copies them).
   Exit 0 = all passed; 1 = a failure; 2 = usage.
 }
 
@@ -94,24 +95,31 @@ begin
   end;
 end;
 
-procedure TestUnwiredRaise;
+procedure TestLossyDecodes(const AName: string; AExpectedRate: LongWord;
+  AMinCount, AMaxCount: Int64);
 var
   Info: TWavInfo;
   Count: Int64;
   Buf: PSingle;
-  Raised: Boolean;
+  i: Int64;
+  SumSq, Rms: Double;
 begin
-  Raised := False;
-  Buf := nil;
+  Buf := AudioLoadChannel(Fx(AName), 0, Info, Count);
   try
-    Buf := AudioLoadChannel('nofile.mp3', 0, Info, Count);
-  except
-    on E: EAudioError do
-      Raised := True;
-  end;
-  if Buf <> nil then
+    Ok(AName + ' rate == ' + IntToStr(AExpectedRate), Info.SampleRate = AExpectedRate);
+    Ok(AName + ' plausible length', (Count >= AMinCount) and (Count <= AMaxCount));
+    SumSq := 0;
+    for i := 0 to Count - 1 do
+      SumSq := SumSq + Double((Buf + i)^) * Double((Buf + i)^);
+    if Count > 0 then
+      Rms := Sqrt(SumSq / Count)
+    else
+      Rms := 0;
+    WriteLn(Format('  %s rms=%.3f (count=%d rate=%d)', [AName, Rms, Count, Info.SampleRate]));
+    Ok(AName + ' decoded real audio (rms > 0.01)', Rms > 0.01);
+  finally
     FreeMem(Buf);
-  Ok('mp3 dispatch raises (pending WA1.3)', Raised);
+  end;
 end;
 
 begin
@@ -126,7 +134,8 @@ begin
   TestDetect;
   TestFlacEqualsWav;
   TestOggDecodes;
-  TestUnwiredRaise;
+  TestLossyDecodes('sine440_1s_mono_44k.mp3', 44100, 40000, 48000);
+  TestLossyDecodes('sine440_1s_mono_44k.opus', 48000, 45000, 52000);
 
   WriteLn(Format('audio reader tests: %d/%d passed', [Pass, Pass + Fail]));
   if Fail > 0 then

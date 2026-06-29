@@ -107,9 +107,12 @@ all` exit 0 + the uos/worker smoke.
 - [x] **WA1.2 — Route both input sites through it.** Analysis open + worker
   `LoadChannelSegment` (non-WAV → decode-whole-then-slice) now call `AudioLoadChannel`. WAV
   byte-identical (`-Suite all` green); **flac proven end-to-end** via the one-shot CLI.
-- [ ] **WA1.3 — mp3 (mpg123) + opus (opusfile) in the reader.** Add the two decode flows to
-  `SpectrumCoreAudioReader` behind the same `AudioLoadChannel` dispatch; lossy → smoke +
-  structural only (no exact compare). Extends WA1.1's test program.
+- [x] **WA1.3 — mp3 (mpg123) + opus (opusfile) in the reader.** Both wired behind
+  `AudioLoadChannel` (mp3 forced to float32; opus always 48 kHz). Fixes: `-Fu fcl-process`
+  (uos_opusfile uses `pipes`) in both cfgs; vendored `libogg.dll`+`libopus.dll` (LibOpusFile's
+  imports) + bundled by the builds; `SetExceptionMask` in the reader (C decoders need masked
+  FP). Tests 16/16 (mp3 44100/rms 0.086, opus 48000/rms 0.088); worker opens all 5 formats;
+  `-Suite all` 55/55. **Phase 1 complete.**
 
 **Phase 2 — Worker build + runtime**
 - [x] **WA2.1 — Link uos into the worker + bundle DLLs.** uos resolves via the cfg

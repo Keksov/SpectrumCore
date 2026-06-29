@@ -58,6 +58,22 @@
       "note": "opusfile win64 runtime",
       "bytes": 50702,
       "sha256": "5f25c3fa2feaae3d6e7c129b043b1a5b51ae4db1bdfc2c9d4f77030e24bd8f74"
+    },
+    {
+      "file": "win64/libopus.dll",
+      "sourcePath": "SpectrumCore/lib/build/audacity-win64/install/bin/opus.dll",
+      "role": "dll",
+      "note": "opus codec runtime, required by LibOpusFile-64.dll (imports libopus.dll). Renamed from the Audacity build's opus.dll. BSD; GPL-compatible. NOT produced by extract-uos-bindings.ps1 (that covers only the fredvs/uos drop).",
+      "bytes": 560640,
+      "sha256": "6773bfe340accda951f471f8c2059bfb1dc3a19203e1253e1e1c08f8da8692e4"
+    },
+    {
+      "file": "win64/libogg.dll",
+      "sourcePath": "SpectrumCore/lib/build/audacity-win64/install/bin/ogg.dll",
+      "role": "dll",
+      "note": "ogg container runtime, required by LibOpusFile-64.dll (imports libogg.dll). Renamed from the Audacity build's ogg.dll. BSD; GPL-compatible. NOT produced by extract-uos-bindings.ps1.",
+      "bytes": 59392,
+      "sha256": "e35a9031e9cedc995618a8cfd9018da6229b7982c969edf35a620d56bc291c46"
     }
   ]
 }

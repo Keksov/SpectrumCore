@@ -9,9 +9,9 @@ unit SpectrumCoreAudioReader;
 
   Dispatch:
     - WAV (RIFF/RF64)        -> SpectrumCoreWavReader (dependency-free, exact, no DLL)
-    - flac / ogg(vorbis)     -> libsndfile via the uos binding (uos_libsndfile)
-    - mp3 / opus             -> NOT yet wired here (mpg123 / opusfile land in WA1.3);
-                                AudioLoadChannel raises EAudioError for now.
+    - flac / ogg(vorbis)     -> libsndfile  via uos_libsndfile
+    - mp3                    -> libmpg123   via uos_mpg123   (decoded to float32)
+    - opus                   -> libopusfile via uos_opusfile (always 48 kHz output)
 
   Empirically (WA1.1 probe): the vendored LibSndFile-64.dll decodes flac (0x17xxxx)
   and ogg/vorbis (0x20xxxx) but NOT mp3 or ogg/opus, hence the per-format split.
@@ -43,13 +43,18 @@ function AudioLoadChannel(const APath: string; AChannelIdx: Integer;
 implementation
 
 uses
-  ctypes, uos_libsndfile;
+  Math, ctypes, uos_libsndfile, uos_mpg123, uos_opusfile;
 
 const
   SNDFILE_DLL = 'LibSndFile-64.dll';
+  MPG123_DLL  = 'LibMpg123-64.dll';
+  OPUS_DLL    = 'LibOpusFile-64.dll';
+  OPUS_RATE   = 48000;  { libopusfile always decodes to 48 kHz }
 
 var
   GSndfileLoaded: Boolean = False;
+  GMpg123Ready:   Boolean = False;
+  GOpusLoaded:    Boolean = False;
 
 function EnsureSndfile: Boolean;
 begin
@@ -195,6 +200,171 @@ begin
   end;
 end;
 
+function EnsureMpg123: Boolean;
+begin
+  if not GMpg123Ready then
+  begin
+    if not mp_IsLoaded then
+      if not mp_load(MPG123_DLL) then
+        Exit(False);
+    if mpg123_init() <> MPG123_OK then
+      Exit(False);
+    GMpg123Ready := True;
+  end;
+  Result := True;
+end;
+
+{ mp3 via libmpg123: decode the whole file to float32 at native rate, extract one channel. }
+function Mp3LoadChannel(const APath: string; AChannelIdx: Integer;
+  out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
+const
+  READ_FRAMES = 4096;
+var
+  Err: Integer;
+  MH: Tmpg123_handle;
+  Rate: Cardinal;
+  Channels, Encoding: Integer;
+  ReadBuf: array of cfloat;
+  Done: size_t;
+  Rc, FramesGot, i, BytesPerFrame: Integer;
+  Accum: array of Single;
+  Total, Capacity: Int64;
+begin
+  Result := nil;
+  if not EnsureMpg123 then
+    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [MPG123_DLL]);
+
+  Err := 0;
+  MH := mpg123_new(nil, Err);
+  if MH = nil then
+    raise EAudioError.Create('audio: mpg123_new failed');
+  try
+    { force float32 output (libmpg123 defaults to signed-16) }
+    mpg123_param(MH, MPG123_ADD_FLAGS, MPG123_FORCE_FLOAT, 0.0);
+    if mpg123_open(MH, PChar(APath)) <> MPG123_OK then
+      raise EAudioError.CreateFmt('audio: mpg123_open failed for %s', [APath]);
+    if mpg123_getformat(MH, Rate, Channels, Encoding) <> MPG123_OK then
+      raise EAudioError.Create('audio: mpg123_getformat failed');
+    { lock output to float32 at native rate/channels }
+    mpg123_format_none(MH);
+    if mpg123_format(MH, Rate, Channels, MPG123_ENC_FLOAT_32) <> MPG123_OK then
+      raise EAudioError.Create('audio: mpg123_format (float32) failed');
+
+    if (AChannelIdx < 0) or (AChannelIdx >= Channels) then
+      raise EAudioError.CreateFmt('audio: channel %d out of range (file has %d)', [AChannelIdx, Channels]);
+
+    BytesPerFrame := Channels * SizeOf(Single);
+    SetLength(ReadBuf, READ_FRAMES * Channels);
+    Total := 0;
+    Capacity := 0;
+    repeat
+      Done := 0;
+      Rc := mpg123_read(MH, @ReadBuf[0], READ_FRAMES * Channels * SizeOf(Single), Done);
+      FramesGot := Integer(Done) div BytesPerFrame;
+      if FramesGot > 0 then
+      begin
+        if Total + FramesGot > Capacity then
+        begin
+          Capacity := (Total + FramesGot) * 2 + READ_FRAMES;
+          SetLength(Accum, Capacity);
+        end;
+        for i := 0 to FramesGot - 1 do
+          Accum[Total + i] := Single(ReadBuf[i * Channels + AChannelIdx]);
+        Inc(Total, FramesGot);
+      end;
+    until (Rc = MPG123_DONE)
+       or ((Rc <> MPG123_OK) and (Rc <> MPG123_NEW_FORMAT))
+       or (FramesGot = 0);
+
+    FillChar(AInfo, SizeOf(AInfo), 0);
+    AInfo.SampleRate    := Rate;
+    AInfo.Channels      := Channels;
+    AInfo.SampleCount   := Total;
+    AInfo.Format        := wfFloat32;
+    AInfo.BytesPerFrame := BytesPerFrame;
+    AInfo.DataOffset    := 0;
+
+    Result := GetMem((Total + 1) * SizeOf(Single));
+    if Total > 0 then
+      Move(Accum[0], Result^, Total * SizeOf(Single));
+    ASampleCount := Total;
+  finally
+    mpg123_close(MH);
+    mpg123_delete(MH);
+  end;
+end;
+
+function EnsureOpus: Boolean;
+begin
+  if not GOpusLoaded then
+    GOpusLoaded := of_load(OPUS_DLL);
+  Result := GOpusLoaded;
+end;
+
+{ opus via libopusfile: decode the whole file to float32 (always 48 kHz), extract one channel. }
+function OpusLoadChannel(const APath: string; AChannelIdx: Integer;
+  out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
+const
+  READ_FRAMES = 5760;  { 120 ms at 48 kHz, libopusfile's recommended chunk }
+var
+  Err: cint;
+  OF_: TOpusFile;
+  Channels: cint;
+  Buf: array of cfloat;
+  Got, i: cint;
+  Accum: array of Single;
+  Total, Capacity: Int64;
+begin
+  Result := nil;
+  if not EnsureOpus then
+    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [OPUS_DLL]);
+
+  Err := 0;
+  OF_ := op_open_file(PAnsiChar(AnsiString(APath)), Err);
+  if (OF_ = nil) or (Err <> 0) then
+    raise EAudioError.CreateFmt('audio: op_open_file failed for %s (err %d)', [APath, Err]);
+  try
+    Channels := op_channel_count(OF_, nil);
+    if (AChannelIdx < 0) or (AChannelIdx >= Channels) then
+      raise EAudioError.CreateFmt('audio: channel %d out of range (file has %d)', [AChannelIdx, Channels]);
+
+    SetLength(Buf, READ_FRAMES * Channels);
+    Total := 0;
+    Capacity := 0;
+    repeat
+      Got := op_read_float(OF_, @Buf[0], Length(Buf), nil);  { samples per channel }
+      if Got > 0 then
+      begin
+        if Total + Got > Capacity then
+        begin
+          Capacity := (Total + Got) * 2 + READ_FRAMES;
+          SetLength(Accum, Capacity);
+        end;
+        for i := 0 to Got - 1 do
+          Accum[Total + i] := Single(Buf[i * Channels + AChannelIdx]);
+        Inc(Total, Got);
+      end;
+    until Got <= 0;
+    if Got < 0 then
+      raise EAudioError.CreateFmt('audio: op_read_float error %d', [Got]);
+
+    FillChar(AInfo, SizeOf(AInfo), 0);
+    AInfo.SampleRate    := OPUS_RATE;
+    AInfo.Channels      := Channels;
+    AInfo.SampleCount   := Total;
+    AInfo.Format        := wfFloat32;
+    AInfo.BytesPerFrame := Channels * SizeOf(Single);
+    AInfo.DataOffset    := 0;
+
+    Result := GetMem((Total + 1) * SizeOf(Single));
+    if Total > 0 then
+      Move(Accum[0], Result^, Total * SizeOf(Single));
+    ASampleCount := Total;
+  finally
+    op_free(OF_);
+  end;
+end;
+
 function AudioLoadChannel(const APath: string; AChannelIdx: Integer;
   out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
 var
@@ -207,12 +377,19 @@ begin
     afkSndfile:
       Result := SndfileLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
     afkMp3:
-      raise EAudioError.Create('audio: mp3 decode is not wired yet (mpg123 lands in WA1.3)');
+      Result := Mp3LoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
     afkOpus:
-      raise EAudioError.Create('audio: opus decode is not wired yet (opusfile lands in WA1.3)');
+      Result := OpusLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
   else
     raise EAudioError.CreateFmt('audio: unrecognized format for %s', [APath]);
   end;
 end;
+
+initialization
+  { The C decoder DLLs (mpg123/opusfile/libsndfile) assume IEEE-default masked FP
+    exceptions; FPC unmasks Invalid/Overflow/ZeroDivide by default, which makes
+    their float synthesis trip EInvalidOp. Mask them so decoding behaves like C. }
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
+    exOverflow, exUnderflow, exPrecision]);
 
 end.
