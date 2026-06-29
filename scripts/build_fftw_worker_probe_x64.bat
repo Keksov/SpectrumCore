@@ -9,6 +9,7 @@ set "MSYS2_ROOT=c:\bin\msys64"
 set "LIB_SRC_DIR=%~dp0..\src\bindings"
 set "FFTW_LIB_DIR=%~dp0..\lib\build\fftw-static-win64\install\lib"
 set "AVTX_LIB_DIR=%~dp0..\lib\build\avtx-bridge-win64\install\lib"
+set "UOS_DLL_DIR=%~dp0..\src\bindings\uos\win64"
 
 if defined MSYS2_ROOT_OVERRIDE (
     set "MSYS2_ROOT=%MSYS2_ROOT_OVERRIDE%"
@@ -63,6 +64,11 @@ if %ERRORLEVEL% neq 0 (
     popd
     exit /b %ERRORLEVEL%
 )
+
+rem dev-only runtime: bundle the uos decoder DLLs beside the worker exe (WA2.1)
+if exist "%UOS_DLL_DIR%\LibSndFile-64.dll"  copy /Y "%UOS_DLL_DIR%\LibSndFile-64.dll"  ..\build\win64\ >nul
+if exist "%UOS_DLL_DIR%\LibMpg123-64.dll"   copy /Y "%UOS_DLL_DIR%\LibMpg123-64.dll"   ..\build\win64\ >nul
+if exist "%UOS_DLL_DIR%\LibOpusFile-64.dll" copy /Y "%UOS_DLL_DIR%\LibOpusFile-64.dll" ..\build\win64\ >nul
 
 echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
 popd

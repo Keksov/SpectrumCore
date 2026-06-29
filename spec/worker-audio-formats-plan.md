@@ -112,9 +112,10 @@ all` exit 0 + the uos/worker smoke.
   structural only (no exact compare). Extends WA1.1's test program.
 
 **Phase 2 — Worker build + runtime**
-- [ ] **WA2.1 — Link uos into the worker + bundle DLLs.** `build_fftw_worker_probe_x64.bat`:
-  `-Fu ..\src\bindings\uos`; copy the win64 DLLs into `build/win64`. Worker builds;
-  `-Suite all` + uos/worker smoke green; DLLs sit beside the worker exe.
+- [x] **WA2.1 — Link uos into the worker + bundle DLLs.** uos resolves via the cfg
+  (`-Fu ..\src\bindings\uos`); `build_fftw_worker_probe_x64.bat` now copies the three win64
+  DLLs into `build/win64`. **Proven:** deleted DLLs reappear on rebuild; worker
+  `open-analysis` on a `.flac` → `ok:true` (44100, 83 frames). `-Suite all` green.
 
 **Phase 3 — Fixtures, coverage, contract, finalize**
 - [ ] **WA3.1 — Format fixtures + coverage tests.** Generate flac/ogg/mp3/opus from an

@@ -78,11 +78,16 @@
       "id": "WA2.1",
       "phase": 2,
       "title": "Link uos into the worker build + bundle DLLs",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WA1.2"],
       "artifacts": ["scripts/build_fftw_worker_probe_x64.bat"],
       "verify": "build_fftw_worker_probe_x64.bat adds -Fu ..\\src\\bindings\\uos and copies the win64 DLLs into build/win64; worker builds; -Suite all + uos/worker smoke green; DLLs beside the worker exe",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-06-29T11:18:00Z", "finishedAt": "2026-06-29T11:25:00Z", "blockedReason": null,
+      "evidence": [
+        "uos units already resolve via fpc-x64.cfg (-Fu ..\\src\\bindings\\uos), so the worker already compiled after WA1.2; WA2.1 adds the runtime piece: build_fftw_worker_probe_x64.bat now copies LibSndFile-64 / LibMpg123-64 / LibOpusFile-64 from src/bindings/uos/win64 into build/win64 beside the worker exe (dev runtime, DU3).",
+        "PROOF: deleted the DLLs from build/win64, rebuilt -> all three reappear; worker open-analysis on sine440_1s_mono_44k.flac -> {ok:true, sampleRate 44100, frameCount 83, binCount 1025}. The worker is now flac-capable from its own build.",
+        "run-parity-tests.ps1 -Suite all -> exit 0 (golden 55/55, unit 115+13, structural 4/4, contract 24/24). mp3/opus DLLs are bundled now but only exercised once WA1.3 wires their decoders."
+      ]
     },
     {
       "id": "WA3.1",
@@ -108,6 +113,7 @@
   "log": [
     { "ts": "2026-06-29T00:00:00Z", "step": "WA0.1", "event": "done", "note": "Worker-focused audio-formats plan + ledger created. Unified SpectrumCoreAudioReader (wav own reader; flac/ogg/mp3/opus via in-repo uos), routed through both worker input sites; worker build links uos + bundles win64 DLLs; flac exact vs wav, lossy smoke/structural, WAV goldens untouched. Supersedes the worker scope of audio-input-formats-plan.md. Unblocks Spectrogram UI U1.2 (worker-native flac)." },
     { "ts": "2026-06-29T11:05:00Z", "step": "WA1.1", "event": "done", "note": "SpectrumCoreAudioReader: wav->own reader, flac/ogg->libsndfile (mono float, magic detect + ext fallback); mp3/opus raise pending WA1.3. Probe established libsndfile covers flac/ogg only (mp3=mpg123, opus=opusfile) -> inserted WA1.3. Test 11/11: flac == wav BIT-EXACT (diff 0), ogg sane, detection, mp3 raises. Reader unused by gated targets yet -> -Suite all unaffected." },
-    { "ts": "2026-06-29T11:15:00Z", "step": "WA1.2", "event": "done", "note": "Analysis open + worker LoadChannelSegment routed through AudioLoadChannel (non-WAV = decode-whole-then-slice). WAV byte-identical -> -Suite all exit 0 (golden 55/55, contract 24/24). flac proven end-to-end via one-shot CLI (valid header, exit 0). uos lazy-loaded -> WAV runs need no DLL. Next WA1.3 (mp3/opus) or WA2.1 (bundle DLL into worker)." }
+    { "ts": "2026-06-29T11:15:00Z", "step": "WA1.2", "event": "done", "note": "Analysis open + worker LoadChannelSegment routed through AudioLoadChannel (non-WAV = decode-whole-then-slice). WAV byte-identical -> -Suite all exit 0 (golden 55/55, contract 24/24). flac proven end-to-end via one-shot CLI (valid header, exit 0). uos lazy-loaded -> WAV runs need no DLL. Next WA1.3 (mp3/opus) or WA2.1 (bundle DLL into worker)." },
+    { "ts": "2026-06-29T11:25:00Z", "step": "WA2.1", "event": "done", "note": "Worker build bundles the 3 uos DLLs into build/win64. Proven: DLLs reappear on rebuild; worker open-analysis on .flac -> ok:true (44100, 83 frames, 1025 bins). -Suite all exit 0. Worker is now flac-capable from its own build; mp3/opus decode lands in WA1.3." }
   ]
 }
