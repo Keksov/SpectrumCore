@@ -5,7 +5,7 @@
   "title": "Worker audio formats (flac/ogg/mp3/opus in SpectrumCoreFftwWorkerProbe)",
   "status": "active",
   "createdAt": "2026-06-29",
-  "updatedAt": "2026-06-29",
+  "updatedAt": "2026-06-29T11:05:00Z",
   "decisions": [
     { "id": "WA-D1", "text": "Decode via the in-repo uos bindings (src/bindings/uos): libsndfile (flac/ogg/wav), mpg123 (mp3), opusfile (opus). WAV stays on the dependency-free SpectrumCoreWavReader (fast, exact, no DLL)." },
     { "id": "WA-D2", "text": "One unified reader SpectrumCoreAudioReader.AudioLoadChannel(path, channelIdx, out TWavInfo, out count): TArFloat, mirroring WavLoadChannel; BOTH the analysis core (open) and the worker (mdct re-read) call it -> single input path. Decode bindings used directly (no portaudio/uos engine), as the F0.2 smoke proved." },
@@ -35,12 +35,18 @@
     {
       "id": "WA1.1",
       "phase": 1,
-      "title": "SpectrumCoreAudioReader (AudioLoadChannel dispatch)",
-      "status": "not-started",
+      "title": "SpectrumCoreAudioReader (wav + libsndfile flac/ogg)",
+      "status": "done",
       "dependsOn": ["WA0.1"],
-      "artifacts": ["src/core/SpectrumCoreAudioReader.pas", "tests/SpectrumCoreAudioReaderTests.pas"],
-      "verify": "AudioLoadChannel mirrors WavLoadChannel: wav -> SpectrumCoreWavReader; flac/ogg/mp3/opus -> uos decode -> mono float at native rate, filling TWavInfo + count; content (magic) detection w/ extension fallback. Unit: flac == wav sample-exact for a fixture pair; decoded rate/length sane",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["src/core/SpectrumCoreAudioReader.pas", "tests/SpectrumCoreAudioReaderTests.pas", "scripts/build_audio_reader_tests_x64.bat", "tests/fixtures/sine440_1s_mono_44k.flac", "tests/fixtures/sine440_1s_mono_44k.ogg"],
+      "verify": "AudioLoadChannel mirrors WavLoadChannel: wav -> SpectrumCoreWavReader; flac/ogg -> libsndfile -> mono float; magic detection + ext fallback; flac == wav exact; ogg sane; mp3/opus raise (WA1.3)",
+      "startedAt": "2026-06-29T10:45:00Z", "finishedAt": "2026-06-29T11:05:00Z", "blockedReason": null,
+      "evidence": [
+        "Empirical probe (ffmpeg-generated flac/ogg/mp3/opus from sine440 + the uos smoke): LibSndFile-64.dll decodes flac (format 0x170002) and ogg/vorbis (0x200060) but sf_open FAILS for mp3 and ogg/opus -> split flac/ogg=libsndfile, mp3=mpg123, opus=opusfile (matches the binding map). WA1.1 = libsndfile path; mp3/opus -> new WA1.3.",
+        "src/core/SpectrumCoreAudioReader.pas: AudioLoadChannel(path,ch,out TWavInfo,out count):PSingle mirroring WavLoadChannel. wav (RIFF/RF64) -> SpectrumCoreWavReader (no DLL); flac/ogg -> libsndfile (sf_Load/sf_open/sf_readf_float/sf_close), mono channel extracted from interleaved float, TWavInfo filled (rate/channels/count, Format=wfFloat32). DetectAudioFormat by magic (RIFF/fLaC/OggS+OpusHead/ID3/MPEG-sync) with extension fallback; mp3/opus raise EAudioError (pending WA1.3).",
+        "tests/SpectrumCoreAudioReaderTests.pas + scripts/build_audio_reader_tests_x64.bat (cfg already has -Fu src/core + src/bindings/uos; copies LibSndFile-64.dll beside the exe). Result: 11/11 passed -- flac == wav BIT-EXACT (max abs diff 0.00e+000), ogg rate 44100 + sane length, detection (incl. mp3/opus ext fallback), mp3 dispatch raises.",
+        "Committed flac + ogg fixtures (from the PCM16 sine440 wav). New AudioReader is not yet referenced by any gated target, so -Suite all is unaffected (still green)."
+      ]
     },
     {
       "id": "WA1.2",
@@ -50,6 +56,16 @@
       "dependsOn": ["WA1.1"],
       "artifacts": ["src/core/SpectrumCoreFftwAnalysis.pas", "src/apps/SpectrumCoreFftwWorkerProbe.pas"],
       "verify": "Replace WavLoadChannel calls at SpectrumCoreFftwAnalysis open and the worker LoadChannelSegment (mdct re-read) with AudioLoadChannel; WAV behaviour byte-identical (goldens unchanged); -Suite all green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WA1.3",
+      "phase": 1,
+      "title": "mp3 (mpg123) + opus (opusfile) in the reader",
+      "status": "not-started",
+      "dependsOn": ["WA1.2"],
+      "artifacts": ["src/core/SpectrumCoreAudioReader.pas", "tests/SpectrumCoreAudioReaderTests.pas"],
+      "verify": "AudioLoadChannel adds mp3 (uos_mpg123) + opus (uos_opusfile) decode flows behind the same dispatch; lossy -> smoke + structural only (sane rate/length, no exact compare); test program extended; -Suite all green",
       "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
     },
     {
@@ -67,7 +83,7 @@
       "phase": 3,
       "title": "Format fixtures + coverage/contract tests",
       "status": "not-started",
-      "dependsOn": ["WA2.1"],
+      "dependsOn": ["WA2.1", "WA1.3"],
       "artifacts": ["tests/fixtures/ (flac/ogg/mp3/opus)", "scripts/generate-audio-format-fixtures.ps1", "tests/ (worker format contract)"],
       "verify": "Generate flac/ogg/mp3/opus from a WAV fixture via a reproducible script (vendored ffmpeg), committed under tests/fixtures/. Tests: flac == wav exact; ogg/mp3/opus decode smoke + structural (dominant peak ~ tone); worker contract: open-analysis on .flac + one lossy -> ok + sane shape; mdct-edit-preview on a decoded source",
       "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
@@ -84,6 +100,7 @@
     }
   ],
   "log": [
-    { "ts": "2026-06-29T00:00:00Z", "step": "WA0.1", "event": "done", "note": "Worker-focused audio-formats plan + ledger created. Unified SpectrumCoreAudioReader (wav own reader; flac/ogg/mp3/opus via in-repo uos), routed through both worker input sites; worker build links uos + bundles win64 DLLs; flac exact vs wav, lossy smoke/structural, WAV goldens untouched. Supersedes the worker scope of audio-input-formats-plan.md. Unblocks Spectrogram UI U1.2 (worker-native flac)." }
+    { "ts": "2026-06-29T00:00:00Z", "step": "WA0.1", "event": "done", "note": "Worker-focused audio-formats plan + ledger created. Unified SpectrumCoreAudioReader (wav own reader; flac/ogg/mp3/opus via in-repo uos), routed through both worker input sites; worker build links uos + bundles win64 DLLs; flac exact vs wav, lossy smoke/structural, WAV goldens untouched. Supersedes the worker scope of audio-input-formats-plan.md. Unblocks Spectrogram UI U1.2 (worker-native flac)." },
+    { "ts": "2026-06-29T11:05:00Z", "step": "WA1.1", "event": "done", "note": "SpectrumCoreAudioReader: wav->own reader, flac/ogg->libsndfile (mono float, magic detect + ext fallback); mp3/opus raise pending WA1.3. Probe established libsndfile covers flac/ogg only (mp3=mpg123, opus=opusfile) -> inserted WA1.3. Test 11/11: flac == wav BIT-EXACT (diff 0), ogg sane, detection, mp3 raises. Reader unused by gated targets yet -> -Suite all unaffected." }
   ]
 }

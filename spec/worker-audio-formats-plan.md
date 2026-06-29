@@ -91,14 +91,25 @@ all` exit 0 + the uos/worker smoke.
 **Phase 0 — Plan**
 - [ ] **WA0.1 — Plan & ledger.** This document + [worker-audio-formats-progress.json](worker-audio-formats-progress.json).
 
+> **Empirical (WA1.1 probe):** the vendored `LibSndFile-64.dll` decodes **flac** (0x17xxxx)
+> and **ogg/vorbis** (0x20xxxx) via one `sf_open` path, but **not mp3 and not ogg/opus**.
+> So the split is: flac/ogg → **libsndfile**; mp3 → **mpg123**; opus → **opusfile** — matching
+> the binding map. WA1.1 lands the libsndfile path (covers the flac unblocker); WA1.3 adds
+> mp3/opus.
+
 **Phase 1 — Unified decoder + dispatch** (each step: `-Suite all` green)
-- [ ] **WA1.1 — `SpectrumCoreAudioReader`.** `AudioLoadChannel` mirroring `WavLoadChannel`:
-  `.wav` → `SpectrumCoreWavReader`; flac/ogg/mp3/opus → uos decode → mono float at native
-  rate, filling `TWavInfo` + count. Content (magic-byte) detection with extension fallback.
-  Unit: flac == wav (sample-exact) for a fixture pair; decoded rate/length sane.
+- [x] **WA1.1 — `SpectrumCoreAudioReader` (wav + libsndfile flac/ogg).** `AudioLoadChannel`
+  mirroring `WavLoadChannel`: `.wav` → `SpectrumCoreWavReader`; flac/ogg(vorbis) → libsndfile
+  → mono float, filling `TWavInfo` + count. Magic-byte detection (RIFF/fLaC/OggS+OpusHead/ID3/
+  MPEG-sync) with extension fallback; mp3/opus dispatch raises until WA1.3. Test
+  ([SpectrumCoreAudioReaderTests.pas](../tests/SpectrumCoreAudioReaderTests.pas)): **flac == wav
+  bit-exact (max diff 0)**, ogg decodes sane, detection, mp3 raises — 11/11.
 - [ ] **WA1.2 — Route both input sites through it.** Replace the `WavLoadChannel` calls in
   `SpectrumCoreFftwAnalysis` (open) and the worker `LoadChannelSegment` (mdct re-read) with
   `AudioLoadChannel`. WAV behaviour byte-identical (goldens unchanged).
+- [ ] **WA1.3 — mp3 (mpg123) + opus (opusfile) in the reader.** Add the two decode flows to
+  `SpectrumCoreAudioReader` behind the same `AudioLoadChannel` dispatch; lossy → smoke +
+  structural only (no exact compare). Extends WA1.1's test program.
 
 **Phase 2 — Worker build + runtime**
 - [ ] **WA2.1 — Link uos into the worker + bundle DLLs.** `build_fftw_worker_probe_x64.bat`:
