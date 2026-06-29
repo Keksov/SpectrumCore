@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "plan": "worker-audio-formats",
+  "planDoc": "spec/worker-audio-formats-plan.md",
+  "title": "Worker audio formats (flac/ogg/mp3/opus in SpectrumCoreFftwWorkerProbe)",
+  "status": "active",
+  "createdAt": "2026-06-29",
+  "updatedAt": "2026-06-29",
+  "decisions": [
+    { "id": "WA-D1", "text": "Decode via the in-repo uos bindings (src/bindings/uos): libsndfile (flac/ogg/wav), mpg123 (mp3), opusfile (opus). WAV stays on the dependency-free SpectrumCoreWavReader (fast, exact, no DLL)." },
+    { "id": "WA-D2", "text": "One unified reader SpectrumCoreAudioReader.AudioLoadChannel(path, channelIdx, out TWavInfo, out count): TArFloat, mirroring WavLoadChannel; BOTH the analysis core (open) and the worker (mdct re-read) call it -> single input path. Decode bindings used directly (no portaudio/uos engine), as the F0.2 smoke proved." },
+    { "id": "WA-D3", "text": "Lossless vs lossy: flac (lossless) -> EXACT match vs the equivalent WAV (unit-checkable). ogg/mp3/opus (lossy, decoder-version-dependent) -> smoke + structural only (sane rate/length, dominant peak), never bit-locked. Existing WAV goldens stay byte-identical (WAV path untouched)." },
+    { "id": "WA-D4", "text": "Worker build links uos (-Fu ..\\src\\bindings\\uos) and copies the three win64 DLLs (LibSndFile-64 / LibMpg123-64 / LibOpusFile-64) next to the worker exe in build/win64 (dev runtime); uos_loadlib points at the bundled DLLs." },
+    { "id": "WA-D5", "text": "Licensing: uos (modified LGPL) + libsndfile/mpg123/opusfile (LGPL) are GPL-compatible; loaded as dynamic libraries. (Carries audio-input-formats DF4.)" },
+    { "id": "WA-D6", "text": "Dev-only runtime now (win64 DLLs beside the exe); packaging deferred. Dispatch + AudioLoadChannel are OS-neutral; per-OS shared-lib names resolve through uos_loadlib; per-platform DLL/.so copy lands under build/<plat> later (DC7 spirit; win64 today)." },
+    { "id": "WA-D7", "text": "Process: plan + ledger; per-step atomic commits prefixed with the step id; NO push (origin left to the owner); phase-boundary review pauses; run-parity-tests.ps1 -Suite all (+ worker contract / uos smoke) green at every step." },
+    { "id": "WA-D8", "text": "Reconciliation: this plan owns the shared decoder + worker input dispatch and SUPERSEDES the worker scope (F1.x/F2.x) of audio-input-formats-plan.md (stalled, and stale on the uos path). CLI format support comes along for free (shared analysis input path) and is verified, not the acceptance target." }
+  ],
+  "steps": [
+    {
+      "id": "WA0.1",
+      "phase": 0,
+      "title": "Plan & ledger",
+      "status": "done",
+      "dependsOn": [],
+      "artifacts": ["spec/worker-audio-formats-plan.md", "spec/worker-audio-formats-progress.json"],
+      "verify": "ledger JSON parses; dependsOn DAG acyclic; plan + ledger committed",
+      "startedAt": "2026-06-29T00:00:00Z", "finishedAt": "2026-06-29T00:00:00Z", "blockedReason": null,
+      "evidence": [
+        "Authored after grounding in the code: both input sites use WavLoadChannel/TWavInfo (SpectrumCoreFftwAnalysis.pas:374 open; SpectrumCoreFftwWorkerProbe.pas:857 LoadChannelSegment mdct re-read); uos bindings + win64 DLLs already in src/bindings/uos; the decode-only uos smoke already works; the worker build does not yet link uos.",
+        "Reconciled with audio-input-formats-plan.md (F0.1/F0.2 done; F1.x/F2.x stalled + stale uos path) -> this worker-focused plan owns the decoder + dispatch and supersedes the worker scope (WA-D8).",
+        "DAG acyclic: WA0.1 -> WA1.1 -> WA1.2 -> WA2.1 -> WA3.1 -> WA3.2."
+      ]
+    },
+    {
+      "id": "WA1.1",
+      "phase": 1,
+      "title": "SpectrumCoreAudioReader (AudioLoadChannel dispatch)",
+      "status": "not-started",
+      "dependsOn": ["WA0.1"],
+      "artifacts": ["src/core/SpectrumCoreAudioReader.pas", "tests/SpectrumCoreAudioReaderTests.pas"],
+      "verify": "AudioLoadChannel mirrors WavLoadChannel: wav -> SpectrumCoreWavReader; flac/ogg/mp3/opus -> uos decode -> mono float at native rate, filling TWavInfo + count; content (magic) detection w/ extension fallback. Unit: flac == wav sample-exact for a fixture pair; decoded rate/length sane",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WA1.2",
+      "phase": 1,
+      "title": "Route analysis + worker input through AudioLoadChannel",
+      "status": "not-started",
+      "dependsOn": ["WA1.1"],
+      "artifacts": ["src/core/SpectrumCoreFftwAnalysis.pas", "src/apps/SpectrumCoreFftwWorkerProbe.pas"],
+      "verify": "Replace WavLoadChannel calls at SpectrumCoreFftwAnalysis open and the worker LoadChannelSegment (mdct re-read) with AudioLoadChannel; WAV behaviour byte-identical (goldens unchanged); -Suite all green",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WA2.1",
+      "phase": 2,
+      "title": "Link uos into the worker build + bundle DLLs",
+      "status": "not-started",
+      "dependsOn": ["WA1.2"],
+      "artifacts": ["scripts/build_fftw_worker_probe_x64.bat"],
+      "verify": "build_fftw_worker_probe_x64.bat adds -Fu ..\\src\\bindings\\uos and copies the win64 DLLs into build/win64; worker builds; -Suite all + uos/worker smoke green; DLLs beside the worker exe",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WA3.1",
+      "phase": 3,
+      "title": "Format fixtures + coverage/contract tests",
+      "status": "not-started",
+      "dependsOn": ["WA2.1"],
+      "artifacts": ["tests/fixtures/ (flac/ogg/mp3/opus)", "scripts/generate-audio-format-fixtures.ps1", "tests/ (worker format contract)"],
+      "verify": "Generate flac/ogg/mp3/opus from a WAV fixture via a reproducible script (vendored ffmpeg), committed under tests/fixtures/. Tests: flac == wav exact; ogg/mp3/opus decode smoke + structural (dominant peak ~ tone); worker contract: open-analysis on .flac + one lossy -> ok + sane shape; mdct-edit-preview on a decoded source",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WA3.2",
+      "phase": 3,
+      "title": "Contracts/docs + gate + complete",
+      "status": "not-started",
+      "dependsOn": ["WA3.1"],
+      "artifacts": ["spec/fftw-worker-probe-contract.md", "spec/cli-contract.md", "spec/parity-matrix.json", "spec/audio-input-formats-plan.md", "GnauralCore/docs/spectrogram-ui/spectrogram-ui-plan.md", "GnauralCore/server/spectrogram-audio-source.ts"],
+      "verify": "Worker (and cli) contracts list accepted input formats (additive); parity-matrix/gate-ledger updated; audio-input-formats-plan.md F1.x/F2.x marked superseded; UI U1.2 note + SpectrogramAudioSource pass .flac through to the worker (no error/convert); run-parity-tests.ps1 -Suite all green; plan status complete",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    }
+  ],
+  "log": [
+    { "ts": "2026-06-29T00:00:00Z", "step": "WA0.1", "event": "done", "note": "Worker-focused audio-formats plan + ledger created. Unified SpectrumCoreAudioReader (wav own reader; flac/ogg/mp3/opus via in-repo uos), routed through both worker input sites; worker build links uos + bundles win64 DLLs; flac exact vs wav, lossy smoke/structural, WAV goldens untouched. Supersedes the worker scope of audio-input-formats-plan.md. Unblocks Spectrogram UI U1.2 (worker-native flac)." }
+  ]
+}
