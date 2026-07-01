@@ -84,8 +84,10 @@ Cross-platform + signing acceptance are per-phase.
   `SPECTROGRAM_WORKER_PROTOCOL` + pure `readBundleManifest`/`checkBundleCompat` on the server
   (missing manifest/version = not-checkable→ok; mismatch→fail w/ reason). Unit-tested; boot
   wiring in WP2.2.
-- [ ] **WP2.2 — Boot health-check + diagnostics.** On server start, spawn+`ping` the worker;
-  surface missing-exe/missing-DLL with actionable text; bun test for the missing cases.
+- [x] **WP2.2 — Boot health-check + diagnostics.** `evaluateWorkerBundle` (exe/files/compat,
+  no spawn) + `checkSpectrogramWorkerHealth` (spawn+ping); wired non-fatally into MindWave
+  `server.ts` boot (logs OK / actionable warning). bun 4 missing-case tests + real health.
+  **Phase 2 complete.**
 
 **Phase 3 — Cross-platform builds** (gated on toolchains; deferrable)
 - [ ] **WP3.1 — Linux x86_64.** Build the worker + `.so` decoders; bundle under `linux-x86_64/`.

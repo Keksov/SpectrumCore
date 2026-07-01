@@ -5,7 +5,7 @@
   "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
   "status": "active",
   "createdAt": "2026-07-01",
-  "updatedAt": "2026-07-01T12:50:00Z",
+  "updatedAt": "2026-07-01T13:20:00Z",
   "decisions": [
     { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
     { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
@@ -94,11 +94,16 @@
       "id": "WP2.2",
       "phase": 2,
       "title": "Boot health-check + diagnostics",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WP2.1"],
-      "artifacts": ["MindWaveCore/server/server.ts", "GnauralCore/server/spectrogram-bridge.ts"],
-      "verify": "on server start, spawn+ping the worker; missing exe / missing DLL surface actionable text; bun test for the missing cases",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["GnauralCore/server/spectrogram-bridge.ts", "GnauralCore/server/spectrogram-bridge.test.ts", "MindWaveCore/server/server.ts"],
+      "verify": "on server start, spawn+ping the worker; missing exe / missing DLL / incompatible surface actionable text; bun test for the missing cases",
+      "startedAt": "2026-07-01T13:00:00Z", "finishedAt": "2026-07-01T13:20:00Z", "blockedReason": null,
+      "evidence": [
+        "evaluateWorkerBundle (pure, no spawn): stages exe-missing / files-missing (any manifest file absent beside the exe) / incompatible (checkBundleCompat) / ok; each with actionable message. checkSpectrogramWorkerHealth: evaluate -> spawn a manager + ping (5s) -> ok / unreachable; non-throwing.",
+        "Wired into MindWave server.ts boot: void checkSpectrogramWorkerHealth() logs '[server] spectrogram worker OK: <path>' or a warning '[server] spectrogram worker unavailable (<stage>): <message>' -- NON-FATAL (app still starts).",
+        "bun tests: evaluateWorkerBundle 4 cases (exe-missing/files-missing/incompatible/ok, injected fileExists+manifest) + real checkSpectrogramWorkerHealth (skipIf) -> ok/stage ok. Full server spectrogram suite 29/0; MindWave server tsc 0. Phase 2 complete."
+      ]
     },
     {
       "id": "WP3.1",
@@ -156,6 +161,7 @@
     { "ts": "2026-07-01T11:20:00Z", "step": "WP0.2", "event": "done", "note": "Approval gate: WP-D3=sync-only (gitignored binaries + committed manifest); WP-D8=folder-copy for now (Phase 4 deferred). Phases 1-2 cleared. PAUSED before Phase 1 pending 'go'." },
     { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." },
     { "ts": "2026-07-01T12:20:00Z", "step": "WP1.2", "event": "done", "note": "bundle-worker.ps1 copies exe+5 DLLs -> MindWaveCore/server/vendor/spectrumcore/win64 + sha256 manifest; .gitignore sync-only (git add stages only .gitignore+manifest). Verified: resolver picks bundle (no ENV, cwd=server); bundled exe opens .flac (ok, 44100). Phase 1 complete. Next WP2.1 (version/compat)." },
-    { "ts": "2026-07-01T12:50:00Z", "step": "WP2.1", "event": "done", "note": "Manifest stamped workerProtocol=1; SPECTROGRAM_WORKER_PROTOCOL + readBundleManifest/checkBundleCompat (pure) on server. Real bundle -> compat {ok:true}. bun bridge 10/10, server suite 24/0, tsc 0. Next WP2.2 (boot health-check + wiring)." }
+    { "ts": "2026-07-01T12:50:00Z", "step": "WP2.1", "event": "done", "note": "Manifest stamped workerProtocol=1; SPECTROGRAM_WORKER_PROTOCOL + readBundleManifest/checkBundleCompat (pure) on server. Real bundle -> compat {ok:true}. bun bridge 10/10, server suite 24/0, tsc 0. Next WP2.2 (boot health-check + wiring)." },
+    { "ts": "2026-07-01T13:20:00Z", "step": "WP2.2", "event": "done", "note": "evaluateWorkerBundle (exe/files/compat) + checkSpectrogramWorkerHealth (spawn+ping); wired non-fatal into MindWave server.ts boot (OK/warn log). bun server suite 29/0; tsc 0. PHASE 2 complete. Remaining: Phase 3 (cross-platform, toolchain-gated) + Phase 4 (deferred per WP-D8; licensing WP4.2 when shipping)." }
   ]
 }
