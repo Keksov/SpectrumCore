@@ -65,9 +65,10 @@ Cross-platform + signing acceptance are per-phase.
 ## 5. Steps (checklist mirrors the ledger)
 
 **Phase 0 — Plan & approval**
-- [ ] **WP0.1 — Plan & ledger.** This document + [worker-packaging-progress.json](worker-packaging-progress.json).
-- [ ] **WP0.2 — Approval gate.** Confirm WP-D3 (commit vs sync binaries) + WP-D8 (distribution
-  mechanism). **Pause before Phase 1.**
+- [x] **WP0.1 — Plan & ledger.** This document + [worker-packaging-progress.json](worker-packaging-progress.json).
+- [x] **WP0.2 — Approval gate.** Locked: **WP-D3 = sync-only** (gitignored binaries + committed
+  manifest); **WP-D8 = folder-copy for now** (Phase 4 deferred). Phases 1–2 cleared. *(Paused
+  before Phase 1 pending «go».)*
 
 **Phase 1 — Bundled location + resolver + sync (win64)**
 - [ ] **WP1.1 — Prod resolver.** Extend `resolveSpectrogramWorkerExe`: ENV → bundled
