@@ -1,0 +1,101 @@
+# SpectrumCore Worker Packaging / Distribution Plan
+
+Status: **active** (awaiting approval gate WP0.2 before execution)
+Created: 2026-07-01
+Authoritative progress ledger: [worker-packaging-progress.json](worker-packaging-progress.json)
+
+Goal: turn the `SpectrumCoreFftwWorkerProbe` worker from a **dev-only** artifact into a
+**bundled, distributable** component of the MindWave app, so end users get a working
+spectrogram without a dev SpectrumCore checkout. Supersedes the "packaging deferred" note in
+the Spectrogram UI plan (DU3).
+
+## 1. Where things stand (verified 2026-07-01)
+- **App runtime:** MindWave is a bun server (`server/ ./bun.exe run server.ts`) + a built
+  Quasar UI served statically. **No installer / electron / dist step exists yet** (root
+  `package.json` has no build scripts) — the app is run in-place from its folder.
+- **Worker resolution:** [GnauralCore/server/spectrogram-bridge.ts](../../GnauralCore/server/spectrogram-bridge.ts)
+  `resolveSpectrogramWorkerExe()` = `SPECTRUMCORE_WORKER_EXE` env **or** the dev sibling
+  `../../SpectrumCore/build/win64/SpectrumCoreFftwWorkerProbe.exe`. **No prod/bundled path.**
+- **Artifact set (win64):** `SpectrumCoreFftwWorkerProbe.exe` + 5 DLLs
+  (`LibSndFile-64`, `LibMpg123-64`, `LibOpusFile-64`, `libopus`, `libogg`). DLLs are loaded
+  **dynamically** (lazy). WAV-only use needs no DLLs.
+- **Build:** SpectrumCore builds **win64 only** (`.bat`/`.ps1` + FPC). No Linux/macOS build.
+
+## 2. Locked decisions (WP-D1 … WP-D8)
+- **WP-D1 — Separate native subprocess** (not embedded). The worker stays a spawned process
+  over JSON/stdio; packaging = bundling its binaries beside the app.
+- **WP-D2 — Bundled location + resolver order.** Bundle under a per-platform dir inside the
+  app, e.g. `MindWaveCore/server/vendor/spectrumcore/<platform>/`. Resolver order becomes:
+  `SPECTRUMCORE_WORKER_EXE` → **bundled dir** → dev sibling. Per-platform (`win64`,
+  later `linux-x86_64`/`macos-arm64`).
+- **WP-D3 — Binaries are build artifacts, not committed.** The bundled exe/DLLs are produced
+  by a **sync script** from the SpectrumCore build and **gitignored**; a committed
+  **manifest** (files + sha256 + source build) gives provenance/integrity. *(Confirm at
+  WP0.2: commit-binaries vs sync-only.)*
+- **WP-D4 — win64 first; cross-platform later.** Linux/macOS worker builds (+ `.so`/`.dylib`
+  deps) are a later phase, gated on toolchains; dev stays Windows.
+- **WP-D5 — Licensing.** SpectrumCore is GPL; libsndfile/mpg123/opusfile are LGPL; libogg/
+  libopus BSD. Keep DLLs **dynamically linked**; ship `NOTICE`/`LICENSE` + a written offer /
+  source availability for the GPL/LGPL parts.
+- **WP-D6 — Startup robustness.** Clear, actionable error if the worker or a decoder DLL is
+  missing; a boot health-check (`ping`) so failures surface early, not on first analysis.
+- **WP-D7 — Process.** Plan + ledger; per-step atomic commits (step-id prefixed); **no push**;
+  phase-boundary review pauses; each gated step keeps `-Suite all` (SpectrumCore) + `vue-tsc`/
+  `bun` (app) green.
+- **WP-D8 — OPEN (owner input at WP0.2):** what is the **final distribution mechanism** for
+  MindWave (folder-copy build? electron? OS installer)? This shapes Phase 4. Phases 1–2 are
+  independent of it and can proceed once WP-D3 is confirmed.
+
+## 3. Acceptance / gates
+`PASS = resolver picks the bundled worker in a prod-like layout (no ENV, no dev sibling) AND
+the sync script reproduces the bundle with a matching sha256 manifest AND a boot health-check
+detects a missing/incompatible worker with a clear message AND existing gates stay green`.
+Cross-platform + signing acceptance are per-phase.
+
+## 4. Risks
+- **No app installer yet (WP-D8).** Phase 4 can't finalize until the distribution mechanism is
+  chosen; mitigated by making Phases 1–2 installer-agnostic (bundle dir + resolver + sync).
+- **Cross-platform toolchains.** Building the worker + native decoders on Linux/macOS is real
+  effort (FPC + libsndfile/mpg123/opusfile per OS); isolated in Phase 3, deferrable.
+- **Code signing / AV / Gatekeeper.** Unsigned native exe may be blocked on Windows/macOS →
+  Phase 4 signing.
+- **Version drift.** A stale bundled worker vs the UI protocol → WP2.1 version stamp + health-check.
+- **Binary bloat in git** if WP-D3 flips to "commit binaries" (~2–3 MB exe + DLLs) — prefer sync.
+
+## 5. Steps (checklist mirrors the ledger)
+
+**Phase 0 — Plan & approval**
+- [ ] **WP0.1 — Plan & ledger.** This document + [worker-packaging-progress.json](worker-packaging-progress.json).
+- [ ] **WP0.2 — Approval gate.** Confirm WP-D3 (commit vs sync binaries) + WP-D8 (distribution
+  mechanism). **Pause before Phase 1.**
+
+**Phase 1 — Bundled location + resolver + sync (win64)**
+- [ ] **WP1.1 — Prod resolver.** Extend `resolveSpectrogramWorkerExe`: ENV → bundled
+  `vendor/spectrumcore/<platform>/` → dev sibling. Unit-test the precedence.
+- [ ] **WP1.2 — Sync/bundle script + manifest.** Script copies the win64 worker + 5 DLLs into
+  the bundle dir; writes a sha256 manifest; `.gitignore` the binaries. Idempotent.
+
+**Phase 2 — Startup robustness + versioning**
+- [ ] **WP2.1 — Version stamp + compat check.** Stamp the bundle (VERSION/manifest) and verify
+  at startup (via `ping` + version) with a clear mismatch message.
+- [ ] **WP2.2 — Boot health-check + diagnostics.** On server start, spawn+`ping` the worker;
+  surface missing-exe/missing-DLL with actionable text; bun test for the missing cases.
+
+**Phase 3 — Cross-platform builds** (gated on toolchains; deferrable)
+- [ ] **WP3.1 — Linux x86_64.** Build the worker + `.so` decoders; bundle under `linux-x86_64/`.
+- [ ] **WP3.2 — macOS arm64.** Build the worker + `.dylib` decoders; bundle under `macos-arm64/`.
+
+**Phase 4 — Distribution & legal** (needs WP-D8)
+- [ ] **WP4.1 — App-packaging integration.** Hook the bundle into MindWave's chosen dist
+  (folder build / electron / installer): worker ships inside the app tree.
+- [ ] **WP4.2 — Licensing compliance.** NOTICE/LICENSE + source offer for GPL/LGPL; confirm
+  dynamic linking; per-DLL attribution.
+- [ ] **WP4.3 — Code signing.** Windows Authenticode / macOS notarization for the native exe
+  (+ DLLs) to avoid AV/Gatekeeper blocks.
+
+## 6. References
+- Consumer/resolver: [GnauralCore/server/spectrogram-bridge.ts](../../GnauralCore/server/spectrogram-bridge.ts)
+- Worker build + DLL bundling (dev): [scripts/build_fftw_worker_probe_x64.bat](../scripts/build_fftw_worker_probe_x64.bat)
+- Worker formats (produces the DLL set): [worker-audio-formats-plan.md](worker-audio-formats-plan.md)
+- Deferral origin (DU3): [GnauralCore/docs/spectrogram-ui/spectrogram-ui-plan.md](../../GnauralCore/docs/spectrogram-ui/spectrogram-ui-plan.md)
+- Worker contract: [fftw-worker-probe-contract.md](fftw-worker-probe-contract.md)

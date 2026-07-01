@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "plan": "worker-packaging",
+  "planDoc": "spec/worker-packaging-plan.md",
+  "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
+  "status": "active",
+  "createdAt": "2026-07-01",
+  "updatedAt": "2026-07-01T11:10:00Z",
+  "decisions": [
+    { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
+    { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
+    { "id": "WP-D3", "text": "Bundled exe/DLLs are BUILD ARTIFACTS produced by a sync script from the SpectrumCore build and gitignored; a committed manifest (files + sha256 + source build) provides provenance/integrity. (Confirm commit-vs-sync at WP0.2.)" },
+    { "id": "WP-D4", "text": "win64 first; cross-platform worker builds (+ .so/.dylib decoders) are a later phase gated on toolchains; dev stays Windows." },
+    { "id": "WP-D5", "text": "Licensing: SpectrumCore GPL; libsndfile/mpg123/opusfile LGPL; libogg/libopus BSD. Keep DLLs dynamically linked; ship NOTICE/LICENSE + written offer / source availability." },
+    { "id": "WP-D6", "text": "Startup robustness: clear actionable error on missing worker/DLL + a boot health-check (ping) so failures surface early." },
+    { "id": "WP-D7", "text": "Process: plan + ledger; per-step atomic commits (step-id prefixed); NO push; phase-boundary pauses; gated steps keep -Suite all (SpectrumCore) + vue-tsc/bun (app) green." },
+    { "id": "WP-D8", "text": "OPEN (owner input at WP0.2): the final MindWave distribution mechanism (folder-copy build / electron / OS installer) shapes Phase 4. Phases 1-2 are independent once WP-D3 is confirmed." }
+  ],
+  "steps": [
+    {
+      "id": "WP0.1",
+      "phase": 0,
+      "title": "Plan & ledger",
+      "status": "done",
+      "dependsOn": [],
+      "artifacts": ["spec/worker-packaging-plan.md", "spec/worker-packaging-progress.json"],
+      "verify": "ledger JSON parses; dependsOn DAG acyclic; plan + ledger committed",
+      "startedAt": "2026-07-01T11:10:00Z", "finishedAt": "2026-07-01T11:10:00Z", "blockedReason": null,
+      "evidence": [
+        "Authored after grounding in the code: MindWave runs as bun server + static Quasar UI with NO installer/electron yet; resolveSpectrogramWorkerExe = ENV or dev sibling only (no bundled path); artifact = SpectrumCoreFftwWorkerProbe.exe + 5 DLLs in build/win64; SpectrumCore builds win64 only (.bat/.ps1).",
+        "Scope split so Phases 1-2 (bundle dir + resolver + sync + startup health-check) are installer-agnostic and actionable now; Phase 3 (cross-platform) + Phase 4 (dist integration, licensing, signing) depend on toolchains / WP-D8.",
+        "DAG acyclic: WP0.1 -> WP0.2 -> {WP1.1 -> WP1.2 -> WP2.1 -> WP2.2} ; WP3.1 -> WP3.2 (after WP1.2); WP4.1 -> {WP4.2, WP4.3} (after WP0.2 + WP2.2)."
+      ]
+    },
+    {
+      "id": "WP0.2",
+      "phase": 0,
+      "title": "Approval gate (confirm WP-D3 + WP-D8)",
+      "status": "not-started",
+      "dependsOn": ["WP0.1"],
+      "artifacts": ["spec/worker-packaging-plan.md"],
+      "verify": "owner confirms commit-vs-sync for binaries (WP-D3) and the distribution mechanism (WP-D8); decisions locked. PAUSE before Phase 1.",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP1.1",
+      "phase": 1,
+      "title": "Prod resolver (ENV -> bundled -> dev sibling)",
+      "status": "not-started",
+      "dependsOn": ["WP0.2"],
+      "artifacts": ["GnauralCore/server/spectrogram-bridge.ts"],
+      "verify": "resolveSpectrogramWorkerExe checks the bundled vendor/spectrumcore/<platform>/ dir between ENV and the dev sibling; unit test asserts the precedence + platform dir",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP1.2",
+      "phase": 1,
+      "title": "Sync/bundle script + sha256 manifest",
+      "status": "not-started",
+      "dependsOn": ["WP1.1"],
+      "artifacts": ["SpectrumCore/scripts/bundle-worker.ps1", "MindWaveCore/server/vendor/spectrumcore/.gitignore", "MindWaveCore/server/vendor/spectrumcore/win64/manifest.json"],
+      "verify": "script copies the win64 worker + 5 DLLs into the bundle dir + writes a sha256 manifest; binaries gitignored, manifest committed; resolver then finds the bundled worker with no ENV/dev-sibling",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP2.1",
+      "phase": 2,
+      "title": "Version stamp + compatibility check",
+      "status": "not-started",
+      "dependsOn": ["WP1.2"],
+      "artifacts": ["MindWaveCore/server/vendor/spectrumcore/win64/manifest.json", "GnauralCore/server/spectrogram-bridge.ts"],
+      "verify": "bundle carries a version; startup verifies worker reachability + version via ping; clear message on mismatch",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP2.2",
+      "phase": 2,
+      "title": "Boot health-check + diagnostics",
+      "status": "not-started",
+      "dependsOn": ["WP2.1"],
+      "artifacts": ["MindWaveCore/server/server.ts", "GnauralCore/server/spectrogram-bridge.ts"],
+      "verify": "on server start, spawn+ping the worker; missing exe / missing DLL surface actionable text; bun test for the missing cases",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP3.1",
+      "phase": 3,
+      "title": "Linux x86_64 worker build + bundle",
+      "status": "not-started",
+      "dependsOn": ["WP1.2"],
+      "artifacts": ["SpectrumCore/scripts/ (linux build)", "MindWaveCore/server/vendor/spectrumcore/linux-x86_64/"],
+      "verify": "worker + .so decoders build on Linux; bundle under linux-x86_64/; resolver + health-check pass there",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP3.2",
+      "phase": 3,
+      "title": "macOS arm64 worker build + bundle",
+      "status": "not-started",
+      "dependsOn": ["WP3.1"],
+      "artifacts": ["SpectrumCore/scripts/ (macos build)", "MindWaveCore/server/vendor/spectrumcore/macos-arm64/"],
+      "verify": "worker + .dylib decoders build on macOS; bundle under macos-arm64/; resolver + health-check pass there",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP4.1",
+      "phase": 4,
+      "title": "App-packaging integration",
+      "status": "not-started",
+      "dependsOn": ["WP2.2"],
+      "artifacts": ["MindWaveCore (dist/build integration)"],
+      "verify": "the chosen MindWave distribution (WP-D8) ships the worker inside the app tree; a packaged run resolves + health-checks the worker with no dev checkout",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP4.2",
+      "phase": 4,
+      "title": "Licensing compliance",
+      "status": "not-started",
+      "dependsOn": ["WP4.1"],
+      "artifacts": ["MindWaveCore (NOTICE/LICENSE)", "SpectrumCore (source offer)"],
+      "verify": "NOTICE/LICENSE ship with the app; GPL/LGPL source offer/availability documented; per-DLL attribution; dynamic linking confirmed",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    },
+    {
+      "id": "WP4.3",
+      "phase": 4,
+      "title": "Code signing / notarization",
+      "status": "not-started",
+      "dependsOn": ["WP4.1"],
+      "artifacts": ["build/signing pipeline"],
+      "verify": "native exe (+ DLLs) signed (Windows Authenticode) / notarized (macOS); packaged app launches without AV/Gatekeeper block",
+      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+    }
+  ],
+  "log": [
+    { "ts": "2026-07-01T11:10:00Z", "step": "WP0.1", "event": "done", "note": "Worker packaging plan + ledger created. Bundle the worker (exe + 5 DLLs) into the app per-platform, resolver ENV->bundled->dev, sync script + sha256 manifest, boot health-check; cross-platform + installer/signing/licensing in later phases. Grounded: MindWave has no installer yet; resolver has no bundled path; win64-only build. Awaiting approval gate WP0.2 (commit-vs-sync binaries + distribution mechanism)." }
+  ]
+}
