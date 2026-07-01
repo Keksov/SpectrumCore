@@ -826,13 +826,97 @@ begin
     Include(ARequest.Flags, atrfFullOutput);
 end;
 
-procedure EnsureCurrent(const AAnalysisId, ACmd: string);
+{ Registry of concurrently-open analyses (e.g. a stereo split opens one per
+  channel). stdio commands are serial, so each command selects its analysis by id
+  and EnsureCurrent switches Current + restores that analysis's cache token, which
+  keys both tile caches -- so the caches stay correct across the selected analysis. }
+type
+  TAnalysisSlot = record
+    AnalysisObj: TFftwAnalysis;
+    Token: Integer;
+  end;
+var
+  Analyses: array of TAnalysisSlot;
+
+function FindAnalysisSlot(const AAnalysisId: string): Integer;
+var
+  I: Integer;
 begin
+  Result := -1;
+  for I := 0 to High(Analyses) do
+    if Analyses[I].AnalysisObj.AnalysisId = AAnalysisId then
+      Exit(I);
+end;
+
+procedure RegisterAnalysis(AAnalysis: TFftwAnalysis; AToken: Integer);
+var
+  Idx: Integer;
+begin
+  Idx := FindAnalysisSlot(AAnalysis.AnalysisId);
+  if Idx >= 0 then
+  begin
+    if Analyses[Idx].AnalysisObj <> AAnalysis then
+      Analyses[Idx].AnalysisObj.Free;
+    Analyses[Idx].AnalysisObj := AAnalysis;
+    Analyses[Idx].Token := AToken;
+    Exit;
+  end;
+  SetLength(Analyses, Length(Analyses) + 1);
+  Analyses[High(Analyses)].AnalysisObj := AAnalysis;
+  Analyses[High(Analyses)].Token := AToken;
+end;
+
+procedure UnregisterAnalysis(const AAnalysisId: string);
+var
+  Idx, J: Integer;
+begin
+  Idx := FindAnalysisSlot(AAnalysisId);
+  if Idx < 0 then
+    Exit;
+  if Assigned(Analyses[Idx].AnalysisObj) then
+  begin
+    if Current = Analyses[Idx].AnalysisObj then
+      Current := nil;
+    Analyses[Idx].AnalysisObj.Free;
+  end;
+  for J := Idx to High(Analyses) - 1 do
+    Analyses[J] := Analyses[J + 1];
+  SetLength(Analyses, Length(Analyses) - 1);
+end;
+
+procedure FreeAllAnalyses;
+var
+  I: Integer;
+  CurrentInRegistry: Boolean;
+begin
+  CurrentInRegistry := False;
+  for I := 0 to High(Analyses) do
+  begin
+    if Analyses[I].AnalysisObj = Current then
+      CurrentInRegistry := True;
+    Analyses[I].AnalysisObj.Free;
+  end;
+  SetLength(Analyses, 0);
+  if Assigned(Current) and (not CurrentInRegistry) then
+    Current.Free;
+  Current := nil;
+end;
+
+procedure EnsureCurrent(const AAnalysisId, ACmd: string);
+var
+  Idx: Integer;
+begin
+  if AAnalysisId <> '' then
+  begin
+    Idx := FindAnalysisSlot(AAnalysisId);
+    if Idx < 0 then
+      raise Exception.CreateFmt('%s: unknown analysisId %s', [ACmd, AAnalysisId]);
+    Current := Analyses[Idx].AnalysisObj;
+    TileCacheAnalysisToken := Analyses[Idx].Token;
+    Exit;
+  end;
   if Current = nil then
     raise Exception.Create('no active analysis; call open-analysis first');
-  if (AAnalysisId <> '') and (AAnalysisId <> Current.AnalysisId) then
-    raise Exception.CreateFmt('%s analysisId mismatch: expected %s, got %s',
-      [ACmd, Current.AnalysisId, AAnalysisId]);
 end;
 
 function ClampFrameIndex(AAnalysis: TFftwAnalysis; AFrameIndex: Integer): Integer;
@@ -1063,13 +1147,13 @@ begin
       Config.ChannelMode := ParseAnalysisChannelMode(JsonString(AObj, 'mode', ''));
 
     NewAnalysis := TFftwAnalysis.Create(Config);
-    if Assigned(Current) then
-      Current.Free;
+    // Keep previously-opened analyses (concurrent stereo L/R); register this one.
     Current := NewAnalysis;
     NewAnalysis := nil;
     if JsonHas(AObj, 'tileCacheBudgetBytes') then
       TileResultBudgetBytes := JsonInteger(AObj, 'tileCacheBudgetBytes', TileResultBudgetBytes);
     Inc(TileCacheAnalysisToken);
+    RegisterAnalysis(Current, TileCacheAnalysisToken);
     ResetTileCacheState;
     WriteOpenAnalysisResponse(Current);
   finally
@@ -1423,20 +1507,14 @@ var
   AnalysisId: string;
 begin
   AnalysisId := JsonString(AObj, 'analysisId', '');
-  if Assigned(Current) then
+  if (AnalysisId = '') and Assigned(Current) then
+    AnalysisId := Current.AnalysisId;
+  if FindAnalysisSlot(AnalysisId) >= 0 then
   begin
-    if (AnalysisId = '') or (AnalysisId = Current.AnalysisId) then
-    begin
-      FreeAndNil(Current);
-      ResetTileCacheState;
-      WriteCloseResponse(AnalysisId);
-    end
-    else
-      raise Exception.CreateFmt('close-analysis analysisId mismatch: expected %s, got %s',
-        [Current.AnalysisId, AnalysisId]);
-  end
-  else
-    WriteCloseResponse(AnalysisId);
+    UnregisterAnalysis(AnalysisId);
+    ResetTileCacheState;
+  end;
+  WriteCloseResponse(AnalysisId);
 end;
 
 procedure HandlePing;
@@ -1447,8 +1525,7 @@ end;
 
 procedure HandleQuit(var ADone: Boolean);
 begin
-  if Assigned(Current) then
-    FreeAndNil(Current);
+  FreeAllAnalyses;
   ResetAuxKernelState;
   ResetTileCacheState;
   WriteLn('{"ok":true,"cmd":"quit"}');
@@ -1522,8 +1599,7 @@ begin
     if Done then
       Break;
   end;
-  if Assigned(Current) then
-    FreeAndNil(Current);
+  FreeAllAnalyses;
   ResetAuxKernelState;
   ResetTileCacheState;
 end.
