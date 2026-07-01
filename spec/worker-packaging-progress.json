@@ -5,12 +5,12 @@
   "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
   "status": "active",
   "createdAt": "2026-07-01",
-  "updatedAt": "2026-07-01T13:20:00Z",
+  "updatedAt": "2026-07-01T15:20:00Z",
   "decisions": [
     { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
     { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
     { "id": "WP-D3", "text": "LOCKED (WP0.2): SYNC-ONLY. Bundled exe/DLLs are build artifacts produced by a sync script from the SpectrumCore build and gitignored; only a sha256 manifest (files + source build) is committed for provenance/integrity." },
-    { "id": "WP-D4", "text": "win64 first; cross-platform worker builds (+ .so/.dylib decoders) are a later phase gated on toolchains; dev stays Windows." },
+    { "id": "WP-D4", "text": "REVISED (owner 2026-07-01): win64 ONLY. Linux/macOS worker builds are OUT OF SCOPE for this plan (Phase 3 WP3.1/WP3.2 cancelled). If needed later they will be a separate plan." },
     { "id": "WP-D5", "text": "Licensing: SpectrumCore GPL; libsndfile/mpg123/opusfile LGPL; libogg/libopus BSD. Keep DLLs dynamically linked; ship NOTICE/LICENSE + written offer / source availability." },
     { "id": "WP-D6", "text": "Startup robustness: clear actionable error on missing worker/DLL + a boot health-check (ping) so failures surface early." },
     { "id": "WP-D7", "text": "Process: plan + ledger; per-step atomic commits (step-id prefixed); NO push; phase-boundary pauses; gated steps keep -Suite all (SpectrumCore) + vue-tsc/bun (app) green." },
@@ -109,21 +109,23 @@
       "id": "WP3.1",
       "phase": 3,
       "title": "Linux x86_64 worker build + bundle",
-      "status": "not-started",
+      "status": "cancelled",
       "dependsOn": ["WP1.2"],
-      "artifacts": ["SpectrumCore/scripts/ (linux build)", "MindWaveCore/server/vendor/spectrumcore/linux-x86_64/"],
-      "verify": "worker + .so decoders build on Linux; bundle under linux-x86_64/; resolver + health-check pass there",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": [],
+      "verify": "n/a",
+      "startedAt": null, "finishedAt": null, "blockedReason": "Excluded from scope by owner (WP-D4 revised): win64 only. A separate plan if Linux is needed later.",
+      "evidence": []
     },
     {
       "id": "WP3.2",
       "phase": 3,
       "title": "macOS arm64 worker build + bundle",
-      "status": "not-started",
-      "dependsOn": ["WP3.1"],
-      "artifacts": ["SpectrumCore/scripts/ (macos build)", "MindWaveCore/server/vendor/spectrumcore/macos-arm64/"],
-      "verify": "worker + .dylib decoders build on macOS; bundle under macos-arm64/; resolver + health-check pass there",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "status": "cancelled",
+      "dependsOn": [],
+      "artifacts": [],
+      "verify": "n/a",
+      "startedAt": null, "finishedAt": null, "blockedReason": "Excluded from scope by owner (WP-D4 revised): win64 only. A separate plan if macOS is needed later.",
+      "evidence": []
     },
     {
       "id": "WP4.1",
@@ -162,6 +164,7 @@
     { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." },
     { "ts": "2026-07-01T12:20:00Z", "step": "WP1.2", "event": "done", "note": "bundle-worker.ps1 copies exe+5 DLLs -> MindWaveCore/server/vendor/spectrumcore/win64 + sha256 manifest; .gitignore sync-only (git add stages only .gitignore+manifest). Verified: resolver picks bundle (no ENV, cwd=server); bundled exe opens .flac (ok, 44100). Phase 1 complete. Next WP2.1 (version/compat)." },
     { "ts": "2026-07-01T12:50:00Z", "step": "WP2.1", "event": "done", "note": "Manifest stamped workerProtocol=1; SPECTROGRAM_WORKER_PROTOCOL + readBundleManifest/checkBundleCompat (pure) on server. Real bundle -> compat {ok:true}. bun bridge 10/10, server suite 24/0, tsc 0. Next WP2.2 (boot health-check + wiring)." },
-    { "ts": "2026-07-01T13:20:00Z", "step": "WP2.2", "event": "done", "note": "evaluateWorkerBundle (exe/files/compat) + checkSpectrogramWorkerHealth (spawn+ping); wired non-fatal into MindWave server.ts boot (OK/warn log). bun server suite 29/0; tsc 0. PHASE 2 complete. Remaining: Phase 3 (cross-platform, toolchain-gated) + Phase 4 (deferred per WP-D8; licensing WP4.2 when shipping)." }
+    { "ts": "2026-07-01T13:20:00Z", "step": "WP2.2", "event": "done", "note": "evaluateWorkerBundle (exe/files/compat) + checkSpectrogramWorkerHealth (spawn+ping); wired non-fatal into MindWave server.ts boot (OK/warn log). bun server suite 29/0; tsc 0. PHASE 2 complete. Remaining: Phase 3 (cross-platform, toolchain-gated) + Phase 4 (deferred per WP-D8; licensing WP4.2 when shipping)." },
+    { "ts": "2026-07-01T15:20:00Z", "step": "WP3", "event": "cancelled", "note": "Owner excluded Linux/macOS from scope. WP-D4 revised to win64-only; WP3.1/WP3.2 cancelled. Remaining scope: Phases 1-2 done (win64) + Phase 4 deferred per WP-D8. If cross-platform is needed later it becomes a separate plan." }
   ]
 }

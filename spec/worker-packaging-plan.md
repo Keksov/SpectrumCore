@@ -1,6 +1,6 @@
 # SpectrumCore Worker Packaging / Distribution Plan
 
-Status: **active** (awaiting approval gate WP0.2 before execution)
+Status: **active** — win64 packaging done (Phases 1–2); Phase 3 (Linux/macOS) **cancelled/out of scope** (WP-D4); Phase 4 (dist/signing) deferred per WP-D8
 Created: 2026-07-01
 Authoritative progress ledger: [worker-packaging-progress.json](worker-packaging-progress.json)
 
@@ -32,8 +32,10 @@ the Spectrogram UI plan (DU3).
   by a **sync script** from the SpectrumCore build and **gitignored**; a committed
   **manifest** (files + sha256 + source build) gives provenance/integrity. *(Confirm at
   WP0.2: commit-binaries vs sync-only.)*
-- **WP-D4 — win64 first; cross-platform later.** Linux/macOS worker builds (+ `.so`/`.dylib`
-  deps) are a later phase, gated on toolchains; dev stays Windows.
+- **WP-D4 — win64 ONLY (REVISED 2026-07-01, owner).** Linux/macOS worker builds are **out of
+  scope** for this plan (Phase 3 / WP3.1 / WP3.2 **cancelled**). If cross-platform is needed
+  later it becomes a separate plan. Dev stays Windows. *(Original: win64 first, cross-platform
+  as a later toolchain-gated phase.)*
 - **WP-D5 — Licensing.** SpectrumCore is GPL; libsndfile/mpg123/opusfile are LGPL; libogg/
   libopus BSD. Keep DLLs **dynamically linked**; ship `NOTICE`/`LICENSE` + a written offer /
   source availability for the GPL/LGPL parts.
@@ -55,8 +57,8 @@ Cross-platform + signing acceptance are per-phase.
 ## 4. Risks
 - **No app installer yet (WP-D8).** Phase 4 can't finalize until the distribution mechanism is
   chosen; mitigated by making Phases 1–2 installer-agnostic (bundle dir + resolver + sync).
-- **Cross-platform toolchains.** Building the worker + native decoders on Linux/macOS is real
-  effort (FPC + libsndfile/mpg123/opusfile per OS); isolated in Phase 3, deferrable.
+- **Cross-platform toolchains.** ~~Building the worker + native decoders on Linux/macOS is real
+  effort~~ — **moot**: Linux/macOS excluded from scope (WP-D4 revised); win64 only.
 - **Code signing / AV / Gatekeeper.** Unsigned native exe may be blocked on Windows/macOS →
   Phase 4 signing.
 - **Version drift.** A stale bundled worker vs the UI protocol → WP2.1 version stamp + health-check.
@@ -89,9 +91,9 @@ Cross-platform + signing acceptance are per-phase.
   `server.ts` boot (logs OK / actionable warning). bun 4 missing-case tests + real health.
   **Phase 2 complete.**
 
-**Phase 3 — Cross-platform builds** (gated on toolchains; deferrable)
-- [ ] **WP3.1 — Linux x86_64.** Build the worker + `.so` decoders; bundle under `linux-x86_64/`.
-- [ ] **WP3.2 — macOS arm64.** Build the worker + `.dylib` decoders; bundle under `macos-arm64/`.
+**Phase 3 — Cross-platform builds** — ❌ **CANCELLED / OUT OF SCOPE** (WP-D4 revised 2026-07-01)
+- [~] ~~**WP3.1 — Linux x86_64.**~~ Excluded — separate plan if ever needed.
+- [~] ~~**WP3.2 — macOS arm64.**~~ Excluded — separate plan if ever needed.
 
 **Phase 4 — Distribution & legal** (needs WP-D8)
 - [ ] **WP4.1 — App-packaging integration.** Hook the bundle into MindWave's chosen dist
