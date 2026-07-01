@@ -74,8 +74,10 @@ Cross-platform + signing acceptance are per-phase.
 - [x] **WP1.1 — Prod resolver.** `resolveSpectrogramWorkerExe`: ENV → bundled
   `<cwd>/vendor/spectrumcore/<platform>/` → dev sibling; `workerPlatformDir` mapping;
   injectable for tests. bun 6/6 (bridge) + full server suite 20/0.
-- [ ] **WP1.2 — Sync/bundle script + manifest.** Script copies the win64 worker + 5 DLLs into
-  the bundle dir; writes a sha256 manifest; `.gitignore` the binaries. Idempotent.
+- [x] **WP1.2 — Sync/bundle script + manifest.** [bundle-worker.ps1](../scripts/bundle-worker.ps1)
+  copies the win64 worker + 5 DLLs into `MindWaveCore/server/vendor/spectrumcore/win64/` +
+  writes a sha256 `manifest.json`; `.gitignore` keeps binaries sync-only (manifest tracked).
+  Verified: resolver finds the bundle (no ENV) and the bundled exe opens a .flac.
 
 **Phase 2 — Startup robustness + versioning**
 - [ ] **WP2.1 — Version stamp + compat check.** Stamp the bundle (VERSION/manifest) and verify

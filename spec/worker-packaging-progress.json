@@ -5,7 +5,7 @@
   "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
   "status": "active",
   "createdAt": "2026-07-01",
-  "updatedAt": "2026-07-01T11:45:00Z",
+  "updatedAt": "2026-07-01T12:20:00Z",
   "decisions": [
     { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
     { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
@@ -64,11 +64,16 @@
       "id": "WP1.2",
       "phase": 1,
       "title": "Sync/bundle script + sha256 manifest",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WP1.1"],
       "artifacts": ["SpectrumCore/scripts/bundle-worker.ps1", "MindWaveCore/server/vendor/spectrumcore/.gitignore", "MindWaveCore/server/vendor/spectrumcore/win64/manifest.json"],
       "verify": "script copies the win64 worker + 5 DLLs into the bundle dir + writes a sha256 manifest; binaries gitignored, manifest committed; resolver then finds the bundled worker with no ENV/dev-sibling",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-07-01T12:00:00Z", "finishedAt": "2026-07-01T12:20:00Z", "blockedReason": null,
+      "evidence": [
+        "scripts/bundle-worker.ps1 copies the worker exe + 5 uos DLLs from SpectrumCore/build/<platform> into MindWaveCore/server/vendor/spectrumcore/<platform>/ and writes manifest.json (schemaVersion, platform, generatedAtUtc, sourceDir, files[]=name/bytes/sha256). Ran for win64: 6 files bundled (exe 2523772 B + 5 DLLs), manifest written + valid JSON (6 files).",
+        "vendor/spectrumcore/.gitignore keeps binaries SYNC-ONLY (WP-D3): `* / !.gitignore / !*/ / !**/manifest.json`. git add -n stages ONLY .gitignore + win64/manifest.json; the exe/DLLs are check-ignore'd.",
+        "End-to-end: with no SPECTRUMCORE_WORKER_EXE and cwd=MindWaveCore/server, resolveSpectrogramWorkerExe returns the bundled .../vendor/spectrumcore/win64/SpectrumCoreFftwWorkerProbe.exe; piping open-analysis on a .flac to that bundled exe -> {ok:true, sampleRate 44100} (bundle is self-contained)."
+      ]
     },
     {
       "id": "WP2.1",
@@ -144,6 +149,7 @@
   "log": [
     { "ts": "2026-07-01T11:10:00Z", "step": "WP0.1", "event": "done", "note": "Worker packaging plan + ledger created. Bundle the worker (exe + 5 DLLs) into the app per-platform, resolver ENV->bundled->dev, sync script + sha256 manifest, boot health-check; cross-platform + installer/signing/licensing in later phases. Grounded: MindWave has no installer yet; resolver has no bundled path; win64-only build. Awaiting approval gate WP0.2 (commit-vs-sync binaries + distribution mechanism)." },
     { "ts": "2026-07-01T11:20:00Z", "step": "WP0.2", "event": "done", "note": "Approval gate: WP-D3=sync-only (gitignored binaries + committed manifest); WP-D8=folder-copy for now (Phase 4 deferred). Phases 1-2 cleared. PAUSED before Phase 1 pending 'go'." },
-    { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." }
+    { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." },
+    { "ts": "2026-07-01T12:20:00Z", "step": "WP1.2", "event": "done", "note": "bundle-worker.ps1 copies exe+5 DLLs -> MindWaveCore/server/vendor/spectrumcore/win64 + sha256 manifest; .gitignore sync-only (git add stages only .gitignore+manifest). Verified: resolver picks bundle (no ENV, cwd=server); bundled exe opens .flac (ok, 44100). Phase 1 complete. Next WP2.1 (version/compat)." }
   ]
 }
