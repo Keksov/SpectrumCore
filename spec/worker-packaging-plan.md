@@ -1,6 +1,6 @@
 # SpectrumCore Worker Packaging / Distribution Plan
 
-Status: **active** — win64 packaging done (Phases 1–2); Phase 3 (Linux/macOS) **cancelled/out of scope** (WP-D4); Phase 4 (dist/signing) deferred per WP-D8
+Status: **complete** (closed 2026-07-01) — win64 packaging done (Phases 0–2 + WP4.1 folder-copy); Phase 3 (Linux/macOS) **cancelled/out of scope** (WP-D4); WP4.2 licensing + WP4.3 signing **deferred** to a future release-prep task (prerequisites for external public shipping)
 Created: 2026-07-01
 Authoritative progress ledger: [worker-packaging-progress.json](worker-packaging-progress.json)
 
@@ -95,13 +95,16 @@ Cross-platform + signing acceptance are per-phase.
 - [~] ~~**WP3.1 — Linux x86_64.**~~ Excluded — separate plan if ever needed.
 - [~] ~~**WP3.2 — macOS arm64.**~~ Excluded — separate plan if ever needed.
 
-**Phase 4 — Distribution & legal** (needs WP-D8)
-- [ ] **WP4.1 — App-packaging integration.** Hook the bundle into MindWave's chosen dist
-  (folder build / electron / installer): worker ships inside the app tree.
-- [ ] **WP4.2 — Licensing compliance.** NOTICE/LICENSE + source offer for GPL/LGPL; confirm
-  dynamic linking; per-DLL attribution.
-- [ ] **WP4.3 — Code signing.** Windows Authenticode / macOS notarization for the native exe
-  (+ DLLs) to avoid AV/Gatekeeper blocks.
+**Phase 4 — Distribution & legal** (WP-D8 folder-copy)
+- [x] **WP4.1 — App-packaging integration.** Satisfied by folder-copy: the sync-bundled worker
+  under `server/vendor/spectrumcore/win-x64/` ships inside the app tree (the folder IS the dist).
+- [ ] **WP4.2 — Licensing compliance.** ⏸ **DEFERRED** to release-prep: NOTICE/LICENSE + GPL/LGPL
+  source offer + per-DLL attribution before external public shipping (dynamic linking already holds).
+- [ ] **WP4.3 — Code signing.** ⏸ **DEFERRED** to release-prep: Authenticode/notarization needed
+  only for external distribution, not internal folder-copy runs.
+
+> **Plan closed 2026-07-01.** Win64 packaging goal met. Re-open (or spin a release-prep plan)
+> when the app is shipped externally to pick up WP4.2/WP4.3.
 
 ## 6. References
 - Consumer/resolver: [GnauralCore/server/spectrogram-bridge.ts](../../GnauralCore/server/spectrogram-bridge.ts)
