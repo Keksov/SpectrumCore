@@ -333,6 +333,7 @@ var
   DerivativeBins: array of TFftwfComplex;
   TimeBins: array of TFftwfComplex;
   ReassignmentMode: Boolean;
+  NeedPhase: Boolean;
   Epsilon: Double;
   Eac: TPitchEac;
   EacDest: PSingle;
@@ -395,14 +396,21 @@ begin
 
     FMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
     ReassignmentMode := FConfig.DataMode = admReassignment;
+    { Phase + unwrapped-phase are only read for the phase / uphase display modes.
+      For magnitude / reassignment / pitch (the common case) skip their ~350M ArcTan2
+      + per-frame unwrap + two full-file matrices -- the dominant open-analysis cost. }
+    NeedPhase := (FConfig.DataMode = admPhase) or (FConfig.DataMode = admUnwrappedPhase);
     if ReassignmentMode then
     begin
       FReassignedMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
       FillChar(FReassignedMagnitudeData^,
         Int64(FFrameCount) * FSpectrumSize * SizeOf(Single), 0);
     end;
-    FPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
-    FUnwrappedPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+    if NeedPhase then
+    begin
+      FPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+      FUnwrappedPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+    end;
     SetLength(FFrameTimes, FFrameCount);
 
     SetLength(Window, FWindowSize);
@@ -450,25 +458,27 @@ begin
       for BinIdx := 0 to FSpectrumSize - 1 do
       begin
         if ReassignmentMode then
-        begin
           Mag := Sqrt(SpectrumBins[BinIdx].Re * SpectrumBins[BinIdx].Re +
-            SpectrumBins[BinIdx].Im * SpectrumBins[BinIdx].Im);
-          Phase := ArcTan2(SpectrumBins[BinIdx].Im, SpectrumBins[BinIdx].Re);
-        end
+            SpectrumBins[BinIdx].Im * SpectrumBins[BinIdx].Im)
         else
-        begin
           Mag := Sqrt(OutBuf[BinIdx].Re * OutBuf[BinIdx].Re +
             OutBuf[BinIdx].Im * OutBuf[BinIdx].Im);
-          Phase := ArcTan2(OutBuf[BinIdx].Im, OutBuf[BinIdx].Re);
-        end;
         if (BinIdx = 0) or (BinIdx = FSpectrumSize - 1) then
           MagnitudeDest[BinIdx] := Mag / FWindowSize
         else
           MagnitudeDest[BinIdx] := Mag * 2.0 / FWindowSize;
-        PhaseDest[BinIdx] := Phase;
-        UnwrappedPhaseDest[BinIdx] := Phase;
+        if NeedPhase then
+        begin
+          if ReassignmentMode then
+            Phase := ArcTan2(SpectrumBins[BinIdx].Im, SpectrumBins[BinIdx].Re)
+          else
+            Phase := ArcTan2(OutBuf[BinIdx].Im, OutBuf[BinIdx].Re);
+          PhaseDest[BinIdx] := Phase;
+          UnwrappedPhaseDest[BinIdx] := Phase;
+        end;
       end;
-      UnwrapFramePhases(PhaseDest, UnwrappedPhaseDest);
+      if NeedPhase then
+        UnwrapFramePhases(PhaseDest, UnwrappedPhaseDest);
 
       if ReassignmentMode then
       begin
@@ -645,12 +655,18 @@ end;
 
 function TFftwAnalysis.PhaseAt(AFrameIndex, ABinIndex: Integer): Single;
 begin
-  Result := BufferValueAt(FPhaseData, AFrameIndex, ABinIndex);
+  if FPhaseData = nil then
+    Result := 0.0
+  else
+    Result := BufferValueAt(FPhaseData, AFrameIndex, ABinIndex);
 end;
 
 function TFftwAnalysis.UnwrappedPhaseAt(AFrameIndex, ABinIndex: Integer): Single;
 begin
-  Result := BufferValueAt(FUnwrappedPhaseData, AFrameIndex, ABinIndex);
+  if FUnwrappedPhaseData = nil then
+    Result := 0.0
+  else
+    Result := BufferValueAt(FUnwrappedPhaseData, AFrameIndex, ABinIndex);
 end;
 
 function TFftwAnalysis.PitchEacAt(AFrameIndex, ABinIndex: Integer): Single;
