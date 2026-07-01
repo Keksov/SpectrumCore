@@ -71,8 +71,9 @@ Cross-platform + signing acceptance are per-phase.
   before Phase 1 pending «go».)*
 
 **Phase 1 — Bundled location + resolver + sync (win64)**
-- [ ] **WP1.1 — Prod resolver.** Extend `resolveSpectrogramWorkerExe`: ENV → bundled
-  `vendor/spectrumcore/<platform>/` → dev sibling. Unit-test the precedence.
+- [x] **WP1.1 — Prod resolver.** `resolveSpectrogramWorkerExe`: ENV → bundled
+  `<cwd>/vendor/spectrumcore/<platform>/` → dev sibling; `workerPlatformDir` mapping;
+  injectable for tests. bun 6/6 (bridge) + full server suite 20/0.
 - [ ] **WP1.2 — Sync/bundle script + manifest.** Script copies the win64 worker + 5 DLLs into
   the bundle dir; writes a sha256 manifest; `.gitignore` the binaries. Idempotent.
 

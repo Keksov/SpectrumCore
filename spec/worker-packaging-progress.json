@@ -5,7 +5,7 @@
   "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
   "status": "active",
   "createdAt": "2026-07-01",
-  "updatedAt": "2026-07-01T11:20:00Z",
+  "updatedAt": "2026-07-01T11:45:00Z",
   "decisions": [
     { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
     { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
@@ -50,11 +50,15 @@
       "id": "WP1.1",
       "phase": 1,
       "title": "Prod resolver (ENV -> bundled -> dev sibling)",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WP0.2"],
-      "artifacts": ["GnauralCore/server/spectrogram-bridge.ts"],
+      "artifacts": ["GnauralCore/server/spectrogram-bridge.ts", "GnauralCore/server/spectrogram-bridge.test.ts"],
       "verify": "resolveSpectrogramWorkerExe checks the bundled vendor/spectrumcore/<platform>/ dir between ENV and the dev sibling; unit test asserts the precedence + platform dir",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "startedAt": "2026-07-01T11:30:00Z", "finishedAt": "2026-07-01T11:45:00Z", "blockedReason": null,
+      "evidence": [
+        "resolveSpectrogramWorkerExe now: ENV SPECTRUMCORE_WORKER_EXE -> bundled <cwd>/vendor/spectrumcore/<platform>/<exe> (if exists) -> dev <module>/../../SpectrumCore/build/<platform>/<exe>. Injectable options (env/cwd/moduleDir/platformDir/fileExists) for tests. workerPlatformDir maps win32->win64, linux->linux-x86_64, darwin arm64->macos-arm64 (else <plat>-<arch>); exe name gets .exe on win.",
+        "Unit tests (bun): ENV wins (blank ignored); bundled chosen when fileExists hits vendor; dev-build fallback otherwise; workerPlatformDir mapping. spectrogram-bridge.test.ts 6/6; full server spectrogram suite 20/0; MindWave server tsc 0. Backward compatible: no-arg call still returns the dev win64 exe on the dev machine."
+      ]
     },
     {
       "id": "WP1.2",
@@ -139,6 +143,7 @@
   ],
   "log": [
     { "ts": "2026-07-01T11:10:00Z", "step": "WP0.1", "event": "done", "note": "Worker packaging plan + ledger created. Bundle the worker (exe + 5 DLLs) into the app per-platform, resolver ENV->bundled->dev, sync script + sha256 manifest, boot health-check; cross-platform + installer/signing/licensing in later phases. Grounded: MindWave has no installer yet; resolver has no bundled path; win64-only build. Awaiting approval gate WP0.2 (commit-vs-sync binaries + distribution mechanism)." },
-    { "ts": "2026-07-01T11:20:00Z", "step": "WP0.2", "event": "done", "note": "Approval gate: WP-D3=sync-only (gitignored binaries + committed manifest); WP-D8=folder-copy for now (Phase 4 deferred). Phases 1-2 cleared. PAUSED before Phase 1 pending 'go'." }
+    { "ts": "2026-07-01T11:20:00Z", "step": "WP0.2", "event": "done", "note": "Approval gate: WP-D3=sync-only (gitignored binaries + committed manifest); WP-D8=folder-copy for now (Phase 4 deferred). Phases 1-2 cleared. PAUSED before Phase 1 pending 'go'." },
+    { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." }
   ]
 }
