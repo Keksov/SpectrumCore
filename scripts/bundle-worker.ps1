@@ -13,7 +13,8 @@
 param(
   [string]$Platform = 'win64',
   [string]$SourceDir,
-  [string]$DestDir
+  [string]$DestDir,
+  [int]$WorkerProtocol = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,11 +51,12 @@ foreach ($file in $files) {
 }
 
 $manifest = [ordered]@{
-  schemaVersion = 1
-  platform      = $Platform
+  schemaVersion  = 1
+  platform       = $Platform
+  workerProtocol = $WorkerProtocol
   generatedAtUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-  sourceDir     = (Resolve-Path -LiteralPath $SourceDir).Path
-  files         = $manifestFiles
+  sourceDir      = (Resolve-Path -LiteralPath $SourceDir).Path
+  files          = $manifestFiles
 }
 $manifestPath = Join-Path $DestDir 'manifest.json'
 ($manifest | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $manifestPath -Encoding utf8

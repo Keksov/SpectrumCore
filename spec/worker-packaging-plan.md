@@ -80,8 +80,10 @@ Cross-platform + signing acceptance are per-phase.
   Verified: resolver finds the bundle (no ENV) and the bundled exe opens a .flac.
 
 **Phase 2 — Startup robustness + versioning**
-- [ ] **WP2.1 — Version stamp + compat check.** Stamp the bundle (VERSION/manifest) and verify
-  at startup (via `ping` + version) with a clear mismatch message.
+- [x] **WP2.1 — Version stamp + compat check.** Manifest carries `workerProtocol`;
+  `SPECTROGRAM_WORKER_PROTOCOL` + pure `readBundleManifest`/`checkBundleCompat` on the server
+  (missing manifest/version = not-checkable→ok; mismatch→fail w/ reason). Unit-tested; boot
+  wiring in WP2.2.
 - [ ] **WP2.2 — Boot health-check + diagnostics.** On server start, spawn+`ping` the worker;
   surface missing-exe/missing-DLL with actionable text; bun test for the missing cases.
 

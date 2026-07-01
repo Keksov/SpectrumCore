@@ -5,7 +5,7 @@
   "title": "Worker packaging / distribution (bundle SpectrumCoreFftwWorkerProbe into the app)",
   "status": "active",
   "createdAt": "2026-07-01",
-  "updatedAt": "2026-07-01T12:20:00Z",
+  "updatedAt": "2026-07-01T12:50:00Z",
   "decisions": [
     { "id": "WP-D1", "text": "The worker stays a SEPARATE native subprocess (JSON/stdio), not embedded; packaging = bundling its binaries beside the app." },
     { "id": "WP-D2", "text": "Bundle under a per-platform dir inside the app (e.g. MindWaveCore/server/vendor/spectrumcore/<platform>/). Resolver order: SPECTRUMCORE_WORKER_EXE -> bundled dir -> dev sibling. Platforms win64 now; linux-x86_64/macos-arm64 later." },
@@ -79,11 +79,16 @@
       "id": "WP2.1",
       "phase": 2,
       "title": "Version stamp + compatibility check",
-      "status": "not-started",
+      "status": "done",
       "dependsOn": ["WP1.2"],
-      "artifacts": ["MindWaveCore/server/vendor/spectrumcore/win64/manifest.json", "GnauralCore/server/spectrogram-bridge.ts"],
-      "verify": "bundle carries a version; startup verifies worker reachability + version via ping; clear message on mismatch",
-      "startedAt": null, "finishedAt": null, "blockedReason": null, "evidence": []
+      "artifacts": ["SpectrumCore/scripts/bundle-worker.ps1", "MindWaveCore/server/vendor/spectrumcore/win64/manifest.json", "GnauralCore/server/spectrogram-bridge.ts", "GnauralCore/server/spectrogram-bridge.test.ts"],
+      "verify": "bundle carries a workerProtocol version; server has an expected version + a pure compat check; clear reason on mismatch (runtime boot wiring is WP2.2)",
+      "startedAt": "2026-07-01T12:30:00Z", "finishedAt": "2026-07-01T12:50:00Z", "blockedReason": null,
+      "evidence": [
+        "bundle-worker.ps1 stamps the manifest with workerProtocol (param, default 1); regenerated win64 manifest -> workerProtocol=1.",
+        "spectrogram-bridge.ts: SPECTROGRAM_WORKER_PROTOCOL=1 (server-expected); readBundleManifest(exePath) reads manifest.json beside the exe (null if absent/invalid); checkBundleCompat(manifest, expected) -> {ok, reason}. Missing manifest (dev/ENV) or missing workerProtocol => ok (not checkable); present-but-mismatched => ok:false with reason.",
+        "Verified on the real bundle: readBundleManifest -> workerProtocol 1, checkBundleCompat -> {ok:true}. bun bridge tests 10/10 (4 compat cases); full server spectrogram suite 24/0; server tsc 0. Boot-time wiring (spawn+ping + surfacing the compat result) is WP2.2."
+      ]
     },
     {
       "id": "WP2.2",
@@ -150,6 +155,7 @@
     { "ts": "2026-07-01T11:10:00Z", "step": "WP0.1", "event": "done", "note": "Worker packaging plan + ledger created. Bundle the worker (exe + 5 DLLs) into the app per-platform, resolver ENV->bundled->dev, sync script + sha256 manifest, boot health-check; cross-platform + installer/signing/licensing in later phases. Grounded: MindWave has no installer yet; resolver has no bundled path; win64-only build. Awaiting approval gate WP0.2 (commit-vs-sync binaries + distribution mechanism)." },
     { "ts": "2026-07-01T11:20:00Z", "step": "WP0.2", "event": "done", "note": "Approval gate: WP-D3=sync-only (gitignored binaries + committed manifest); WP-D8=folder-copy for now (Phase 4 deferred). Phases 1-2 cleared. PAUSED before Phase 1 pending 'go'." },
     { "ts": "2026-07-01T11:45:00Z", "step": "WP1.1", "event": "done", "note": "Resolver ENV->bundled(<cwd>/vendor/spectrumcore/<platform>)->dev; workerPlatformDir; injectable. bun bridge 6/6, server suite 20/0, server tsc 0. Next WP1.2 (sync script + manifest)." },
-    { "ts": "2026-07-01T12:20:00Z", "step": "WP1.2", "event": "done", "note": "bundle-worker.ps1 copies exe+5 DLLs -> MindWaveCore/server/vendor/spectrumcore/win64 + sha256 manifest; .gitignore sync-only (git add stages only .gitignore+manifest). Verified: resolver picks bundle (no ENV, cwd=server); bundled exe opens .flac (ok, 44100). Phase 1 complete. Next WP2.1 (version/compat)." }
+    { "ts": "2026-07-01T12:20:00Z", "step": "WP1.2", "event": "done", "note": "bundle-worker.ps1 copies exe+5 DLLs -> MindWaveCore/server/vendor/spectrumcore/win64 + sha256 manifest; .gitignore sync-only (git add stages only .gitignore+manifest). Verified: resolver picks bundle (no ENV, cwd=server); bundled exe opens .flac (ok, 44100). Phase 1 complete. Next WP2.1 (version/compat)." },
+    { "ts": "2026-07-01T12:50:00Z", "step": "WP2.1", "event": "done", "note": "Manifest stamped workerProtocol=1; SPECTROGRAM_WORKER_PROTOCOL + readBundleManifest/checkBundleCompat (pure) on server. Real bundle -> compat {ok:true}. bun bridge 10/10, server suite 24/0, tsc 0. Next WP2.2 (boot health-check + wiring)." }
   ]
 }
