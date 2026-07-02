@@ -129,11 +129,166 @@ type
 implementation
 
 uses
+  Classes,
   Math,
   SpectrumCoreWavReader,
   SpectrumCoreAudioReader,
   SpectrumCoreFftw3f,
   SpectrumCorePitchEac;
+
+type
+  { SF6.3 (opt B): one worker thread computes the standard STFT (magnitude, and
+    phase/uphase when needed) for a contiguous frame range. Frames are independent
+    (disjoint output rows), so this parallelizes cleanly; each worker owns its own
+    FFTW plan + in/out buffers. Reassignment (scatter writes to arbitrary frames)
+    stays serial and is not routed here. }
+  TStftFrameWorker = class(TThread)
+  public
+    Analysis: TFftwAnalysis;
+    Samples: PSingle;
+    Window: PSingle;
+    Plan: TFftwfPlan;
+    InBuf: PSingle;
+    OutBuf: PFftwfComplex;
+    StartFrame: Integer;
+    EndFrame: Integer;
+    NeedPhase: Boolean;
+    ErrorMsg: string;
+    procedure Execute; override;
+  end;
+
+procedure TStftFrameWorker.Execute;
+var
+  A: TFftwAnalysis;
+  FrameIdx, Index, BinIdx, PadLeft, WinSize, SpecSize, Hop: Integer;
+  FrameOffset: Int64;
+  Mag, Phase: Single;
+  MagnitudeDest, PhaseDest, UnwrappedPhaseDest: PSingle;
+begin
+  ErrorMsg := '';
+  try
+    A := Analysis;
+    WinSize := A.FWindowSize;
+    SpecSize := A.FSpectrumSize;
+    Hop := A.FHopSize;
+    PadLeft := (A.FFftLength - WinSize) div 2;
+    { The padding region stays zero; only the centered window region is overwritten. }
+    FillChar(InBuf^, A.FFftLength * SizeOf(Single), 0);
+    for FrameIdx := StartFrame to EndFrame - 1 do
+    begin
+      FrameOffset := Int64(FrameIdx) * Hop;
+      for Index := 0 to WinSize - 1 do
+        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
+      fftwf_execute(Plan);
+      MagnitudeDest := A.FMagnitudeData + Int64(FrameIdx) * SpecSize;
+      for BinIdx := 0 to SpecSize - 1 do
+      begin
+        Mag := Sqrt(OutBuf[BinIdx].Re * OutBuf[BinIdx].Re +
+          OutBuf[BinIdx].Im * OutBuf[BinIdx].Im);
+        if (BinIdx = 0) or (BinIdx = SpecSize - 1) then
+          MagnitudeDest[BinIdx] := Mag / WinSize
+        else
+          MagnitudeDest[BinIdx] := Mag * 2.0 / WinSize;
+      end;
+      if NeedPhase then
+      begin
+        PhaseDest := A.FPhaseData + Int64(FrameIdx) * SpecSize;
+        UnwrappedPhaseDest := A.FUnwrappedPhaseData + Int64(FrameIdx) * SpecSize;
+        for BinIdx := 0 to SpecSize - 1 do
+        begin
+          Phase := ArcTan2(OutBuf[BinIdx].Im, OutBuf[BinIdx].Re);
+          PhaseDest[BinIdx] := Phase;
+          UnwrappedPhaseDest[BinIdx] := Phase;
+        end;
+        A.UnwrapFramePhases(PhaseDest, UnwrappedPhaseDest);
+      end;
+      A.FFrameTimes[FrameIdx] := (FrameOffset + WinSize div 2) / A.FSampleRate;
+    end;
+  except
+    on E: Exception do
+      ErrorMsg := E.Message;
+  end;
+end;
+
+{ Split the independent per-frame STFT across worker threads. Plans are created in
+  the calling (main) thread because FFTW planning is not thread-safe; execution on
+  distinct plans/buffers is. }
+procedure ComputeStandardStftParallel(A: TFftwAnalysis; ASamples, AWindow: PSingle;
+  ANeedPhase: Boolean);
+var
+  NumThreads, I, Chunk, StartF: Integer;
+  Workers: array of TStftFrameWorker;
+  Plans: array of TFftwfPlan;
+  InMems, OutMems: array of Pointer;
+  Err: string;
+begin
+  NumThreads := TThread.ProcessorCount;
+  if NumThreads < 1 then NumThreads := 1;
+  if NumThreads > 32 then NumThreads := 32;
+  if NumThreads > A.FFrameCount then NumThreads := A.FFrameCount;
+  if NumThreads < 1 then NumThreads := 1;
+
+  SetLength(Workers, NumThreads);
+  SetLength(Plans, NumThreads);
+  SetLength(InMems, NumThreads);
+  SetLength(OutMems, NumThreads);
+  Err := '';
+  try
+    for I := 0 to NumThreads - 1 do
+    begin
+      InMems[I] := FftwfAlloc(A.FFftLength * SizeOf(Single));
+      OutMems[I] := FftwfAlloc(A.FSpectrumSize * SizeOf(TFftwfComplex));
+      Plans[I] := fftwf_plan_dft_r2c_1d(A.FFftLength, PSingle(InMems[I]),
+        PFftwfComplex(OutMems[I]), FFTWF_ESTIMATE);
+      if Plans[I] = nil then
+        raise Exception.Create('FFTW analysis: failed to create r2c plan (thread)');
+    end;
+
+    Chunk := (A.FFrameCount + NumThreads - 1) div NumThreads;
+    StartF := 0;
+    for I := 0 to NumThreads - 1 do
+    begin
+      Workers[I] := TStftFrameWorker.Create(True);
+      Workers[I].FreeOnTerminate := False;
+      Workers[I].Analysis := A;
+      Workers[I].Samples := ASamples;
+      Workers[I].Window := AWindow;
+      Workers[I].Plan := Plans[I];
+      Workers[I].InBuf := PSingle(InMems[I]);
+      Workers[I].OutBuf := PFftwfComplex(OutMems[I]);
+      Workers[I].NeedPhase := ANeedPhase;
+      Workers[I].StartFrame := StartF;
+      if StartF + Chunk > A.FFrameCount then
+        Workers[I].EndFrame := A.FFrameCount
+      else
+        Workers[I].EndFrame := StartF + Chunk;
+      StartF := Workers[I].EndFrame;
+    end;
+    for I := 0 to NumThreads - 1 do
+      Workers[I].Start;
+    for I := 0 to NumThreads - 1 do
+    begin
+      Workers[I].WaitFor;
+      if (Err = '') and (Workers[I].ErrorMsg <> '') then
+        Err := Workers[I].ErrorMsg;
+    end;
+  finally
+    for I := 0 to High(Workers) do
+      if Workers[I] <> nil then
+        Workers[I].Free;
+    for I := 0 to High(Plans) do
+      if Plans[I] <> nil then
+        fftwf_destroy_plan(Plans[I]);
+    for I := 0 to High(OutMems) do
+      if OutMems[I] <> nil then
+        FftwfRelease(OutMems[I]);
+    for I := 0 to High(InMems) do
+      if InMems[I] <> nil then
+        FftwfRelease(InMems[I]);
+  end;
+  if Err <> '' then
+    raise Exception.Create('FFTW analysis (parallel STFT): ' + Err);
+end;
 
 function TFftwAnalysis.ClampInt(AValue, AMin, AMax: Integer): Integer;
 begin
@@ -426,6 +581,13 @@ begin
     end;
     Epsilon := 1e-16;
 
+    if not ReassignmentMode then
+    begin
+      { Opt B: standard STFT (magnitude + optional phase) parallelized across threads. }
+      ComputeStandardStftParallel(Self, Samples, @Window[0], NeedPhase);
+    end
+    else
+    begin
     InMem := FftwfAlloc(FFftLength * SizeOf(Single));
     OutMem := FftwfAlloc(FSpectrumSize * SizeOf(TFftwfComplex));
     InBuf := PSingle(InMem);
@@ -534,8 +696,8 @@ begin
       Inc(FrameOffset, FHopSize);
     end;
 
-    if ReassignmentMode then
-      FinalizeReassignedMagnitudes;
+    FinalizeReassignedMagnitudes;
+    end;
 
     { Pitch (EAC): a separate pass over the (still-loaded) samples; one EAC spectrum
       per frame, half = windowSize/2 values, stored on the canonical bin axis. }
