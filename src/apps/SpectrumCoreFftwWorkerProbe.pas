@@ -601,8 +601,14 @@ begin
       FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
         Signature, OldX0, Correction, CopyBegin, CopyEnd);
 
-    ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
-      CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+    { Opt C: compute this tile's frame range on demand (lazy modes) before reading. }
+    AAnalysis.EnsureRange(AFrameStart, AFrameCount);
+    try
+      ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
+        CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+    finally
+      AAnalysis.ClearRange;
+    end;
 
     ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
     FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
@@ -1465,12 +1471,15 @@ begin
   for FrameIdx := 0 to Current.FrameCount - 1 do
     FrameTimes[FrameIdx] := Current.FrameTime(FrameIdx);
 
-  { Linear magnitude (phase modes carry radians) -- matches one-shot --scale linear. }
+  { Linear magnitude (phase modes carry radians) -- matches one-shot --scale linear.
+    Opt C: export needs every frame -> materialize the full range on demand. }
+  Current.EnsureRange(0, Current.FrameCount);
   SetLength(MatBuf, Int64(Current.FrameCount) * BinCount);
   for FrameIdx := 0 to Current.FrameCount - 1 do
     for BinIdx := 0 to BinCount - 1 do
       MatBuf[Int64(FrameIdx) * BinCount + BinIdx] :=
         Current.InterpolatedDataValueAtFrequency(FrameIdx, BinFreqs[BinIdx]);
+  Current.ClearRange;
 
   if Cfg.DataMode = admPhase then
     ValueSem := 'phase-radians'

@@ -80,6 +80,20 @@ type
     FUnwrappedPhaseData: PSingle;
     FEacData: PSingle;
     FFrameTimes: array of Single;
+    { Opt C: lazy STFT. For magnitude/phase/uphase/pitch keep the decoded samples and
+      compute the requested frame range on demand into a transient buffer, biasing
+      FMagnitudeData/FPhaseData/FUnwrappedPhaseData onto it so absolute-frame readers
+      work unchanged. Reassignment stays eager (full matrix). }
+    FLazy: Boolean;
+    FNeedPhase: Boolean;
+    FSamples: PSingle;
+    FWindowLut: array of Single;
+    FRangeMag: PSingle;
+    FRangePhase: PSingle;
+    FRangeUph: PSingle;
+    FRangeStart: Integer;
+    FRangeCount: Integer;
+    FRangeCapacity: Integer;
     function ClampInt(AValue, AMin, AMax: Integer): Integer; inline;
     function FrameIndexFromTime(ATimeSec: Single): Integer;
     function BinIndexFromFrequency(AFrequencyHz: Single): Integer;
@@ -96,6 +110,10 @@ type
   public
     constructor Create(const AConfig: TSpectrumAnalysisConfig);
     destructor Destroy; override;
+    { Opt C: ensure [AStart, AStart+ACount) magnitude(+phase) is computed (lazy modes);
+      no-op for the eager reassignment path. ClearRange frees the transient buffer. }
+    procedure EnsureRange(AStart, ACount: Integer);
+    procedure ClearRange;
     procedure GetTileBounds(var AFrameStart, AFrameCount, ABinStart, ABinCount: Integer);
     function FrameTime(AFrameIndex: Integer): Single; inline;
     function FrameIndexAtTime(ATimeSec: Single): Integer;
@@ -152,7 +170,11 @@ type
     OutBuf: PFftwfComplex;
     StartFrame: Integer;
     EndFrame: Integer;
+    BaseFrame: Integer;
     NeedPhase: Boolean;
+    DestMag: PSingle;
+    DestPhase: PSingle;
+    DestUph: PSingle;
     ErrorMsg: string;
     procedure Execute; override;
   end;
@@ -180,7 +202,7 @@ begin
       for Index := 0 to WinSize - 1 do
         InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
       fftwf_execute(Plan);
-      MagnitudeDest := A.FMagnitudeData + Int64(FrameIdx) * SpecSize;
+      MagnitudeDest := DestMag + Int64(FrameIdx - BaseFrame) * SpecSize;
       for BinIdx := 0 to SpecSize - 1 do
       begin
         Mag := Sqrt(OutBuf[BinIdx].Re * OutBuf[BinIdx].Re +
@@ -192,8 +214,8 @@ begin
       end;
       if NeedPhase then
       begin
-        PhaseDest := A.FPhaseData + Int64(FrameIdx) * SpecSize;
-        UnwrappedPhaseDest := A.FUnwrappedPhaseData + Int64(FrameIdx) * SpecSize;
+        PhaseDest := DestPhase + Int64(FrameIdx - BaseFrame) * SpecSize;
+        UnwrappedPhaseDest := DestUph + Int64(FrameIdx - BaseFrame) * SpecSize;
         for BinIdx := 0 to SpecSize - 1 do
         begin
           Phase := ArcTan2(OutBuf[BinIdx].Im, OutBuf[BinIdx].Re);
@@ -202,7 +224,6 @@ begin
         end;
         A.UnwrapFramePhases(PhaseDest, UnwrappedPhaseDest);
       end;
-      A.FFrameTimes[FrameIdx] := (FrameOffset + WinSize div 2) / A.FSampleRate;
     end;
   except
     on E: Exception do
@@ -214,18 +235,22 @@ end;
   the calling (main) thread because FFTW planning is not thread-safe; execution on
   distinct plans/buffers is. }
 procedure ComputeStandardStftParallel(A: TFftwAnalysis; ASamples, AWindow: PSingle;
-  ANeedPhase: Boolean);
+  ANeedPhase: Boolean; ADestMag, ADestPhase, ADestUph: PSingle;
+  ABaseFrame, AFrameCount: Integer);
 var
-  NumThreads, I, Chunk, StartF: Integer;
+  NumThreads, I, Chunk, StartF, EndAll: Integer;
   Workers: array of TStftFrameWorker;
   Plans: array of TFftwfPlan;
   InMems, OutMems: array of Pointer;
   Err: string;
 begin
+  if AFrameCount <= 0 then
+    Exit;
+  EndAll := ABaseFrame + AFrameCount;
   NumThreads := TThread.ProcessorCount;
   if NumThreads < 1 then NumThreads := 1;
   if NumThreads > 32 then NumThreads := 32;
-  if NumThreads > A.FFrameCount then NumThreads := A.FFrameCount;
+  if NumThreads > AFrameCount then NumThreads := AFrameCount;
   if NumThreads < 1 then NumThreads := 1;
 
   SetLength(Workers, NumThreads);
@@ -244,8 +269,8 @@ begin
         raise Exception.Create('FFTW analysis: failed to create r2c plan (thread)');
     end;
 
-    Chunk := (A.FFrameCount + NumThreads - 1) div NumThreads;
-    StartF := 0;
+    Chunk := (AFrameCount + NumThreads - 1) div NumThreads;
+    StartF := ABaseFrame;
     for I := 0 to NumThreads - 1 do
     begin
       Workers[I] := TStftFrameWorker.Create(True);
@@ -257,9 +282,13 @@ begin
       Workers[I].InBuf := PSingle(InMems[I]);
       Workers[I].OutBuf := PFftwfComplex(OutMems[I]);
       Workers[I].NeedPhase := ANeedPhase;
+      Workers[I].BaseFrame := ABaseFrame;
+      Workers[I].DestMag := ADestMag;
+      Workers[I].DestPhase := ADestPhase;
+      Workers[I].DestUph := ADestUph;
       Workers[I].StartFrame := StartF;
-      if StartF + Chunk > A.FFrameCount then
-        Workers[I].EndFrame := A.FFrameCount
+      if StartF + Chunk > EndAll then
+        Workers[I].EndFrame := EndAll
       else
         Workers[I].EndFrame := StartF + Chunk;
       StartF := Workers[I].EndFrame;
@@ -549,65 +578,63 @@ begin
     if FFrameCount <= 0 then
       raise Exception.Create('FFTW analysis: no frames to analyze');
 
-    FMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
     ReassignmentMode := FConfig.DataMode = admReassignment;
-    { Phase + unwrapped-phase are only read for the phase / uphase display modes.
-      For magnitude / reassignment / pitch (the common case) skip their ~350M ArcTan2
-      + per-frame unwrap + two full-file matrices -- the dominant open-analysis cost. }
+    { Phase + unwrapped-phase are only read for the phase / uphase display modes. }
     NeedPhase := (FConfig.DataMode = admPhase) or (FConfig.DataMode = admUnwrappedPhase);
-    if ReassignmentMode then
-    begin
-      FReassignedMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
-      FillChar(FReassignedMagnitudeData^,
-        Int64(FFrameCount) * FSpectrumSize * SizeOf(Single), 0);
-    end;
-    if NeedPhase then
-    begin
-      FPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
-      FUnwrappedPhaseData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
-    end;
+    FNeedPhase := NeedPhase;
+    { Opt C: lazy per-range computation for everything except reassignment, which
+      scatter-writes to arbitrary frames and needs the eager full-file pass. }
+    FLazy := not ReassignmentMode;
+
+    SetLength(FWindowLut, FWindowSize);
+    BuildAnalysisWindowLut(FConfig.WindowFunc, FWindowSize, FWindowLut);
+
+    { Frame times are cheap and always available (no STFT required). }
     SetLength(FFrameTimes, FFrameCount);
+    for FrameIdx := 0 to FFrameCount - 1 do
+      FFrameTimes[FrameIdx] :=
+        (Int64(FrameIdx) * FHopSize + FWindowSize div 2) / FSampleRate;
 
-    SetLength(Window, FWindowSize);
-    BuildAnalysisWindowLut(FConfig.WindowFunc, FWindowSize, Window);
-    if ReassignmentMode then
+    if FLazy then
     begin
-      SetLength(TimeWindow, FWindowSize);
-      SetLength(DerivativeWindow, FWindowSize);
-      BuildReassignmentWindows(Window, TimeWindow, DerivativeWindow);
-      SetLength(SpectrumBins, FSpectrumSize);
-      SetLength(DerivativeBins, FSpectrumSize);
-      SetLength(TimeBins, FSpectrumSize);
-    end;
-    Epsilon := 1e-16;
-
-    if not ReassignmentMode then
-    begin
-      { Opt B: standard STFT (magnitude + optional phase) parallelized across threads. }
-      ComputeStandardStftParallel(Self, Samples, @Window[0], NeedPhase);
+      { Keep the decoded samples; magnitude/phase are computed on demand per requested
+        frame range via EnsureRange -> no full-file matrix, so no OOM on long files. }
+      FSamples := Samples;
+      Samples := nil;
     end
     else
     begin
-    InMem := FftwfAlloc(FFftLength * SizeOf(Single));
-    OutMem := FftwfAlloc(FSpectrumSize * SizeOf(TFftwfComplex));
-    InBuf := PSingle(InMem);
-    OutBuf := PFftwfComplex(OutMem);
+      Epsilon := 1e-16;
+      FMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+      FReassignedMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+      FillChar(FReassignedMagnitudeData^,
+        Int64(FFrameCount) * FSpectrumSize * SizeOf(Single), 0);
+      SetLength(TimeWindow, FWindowSize);
+      SetLength(DerivativeWindow, FWindowSize);
+      BuildReassignmentWindows(FWindowLut, TimeWindow, DerivativeWindow);
+      SetLength(SpectrumBins, FSpectrumSize);
+      SetLength(DerivativeBins, FSpectrumSize);
+      SetLength(TimeBins, FSpectrumSize);
 
-    Plan := fftwf_plan_dft_r2c_1d(FFftLength, InBuf, OutBuf, FFTWF_ESTIMATE);
-    if Plan = nil then
-      raise Exception.Create('FFTW analysis: failed to create r2c plan');
+      InMem := FftwfAlloc(FFftLength * SizeOf(Single));
+      OutMem := FftwfAlloc(FSpectrumSize * SizeOf(TFftwfComplex));
+      InBuf := PSingle(InMem);
+      OutBuf := PFftwfComplex(OutMem);
 
-    { Zero-padding: the windowed FWindowSize samples sit centered inside the
-      FFftLength FFT buffer; the padding stays zero (written once here, never
-      overwritten by the per-frame window region). }
-    PadLeft := (FFftLength - FWindowSize) div 2;
-    FillChar(InBuf^, FFftLength * SizeOf(Single), 0);
+      Plan := fftwf_plan_dft_r2c_1d(FFftLength, InBuf, OutBuf, FFTWF_ESTIMATE);
+      if Plan = nil then
+        raise Exception.Create('FFTW analysis: failed to create r2c plan');
+
+      { Zero-padding: the windowed FWindowSize samples sit centered inside the
+        FFftLength FFT buffer; the padding stays zero. }
+      PadLeft := (FFftLength - FWindowSize) div 2;
+      FillChar(InBuf^, FFftLength * SizeOf(Single), 0);
 
     FrameOffset := 0;
     for FrameIdx := 0 to FFrameCount - 1 do
     begin
       for Index := 0 to FWindowSize - 1 do
-        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
+        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * FWindowLut[Index];
 
       fftwf_execute(Plan);
 
@@ -710,7 +737,7 @@ begin
         begin
           FrameOffset := Int64(FrameIdx) * FHopSize;
           EacDest := FEacData + Int64(FrameIdx) * FSpectrumSize;
-          Eac.ComputeFrame(Samples + FrameOffset, EacDest);
+          Eac.ComputeFrame(FSamples + FrameOffset, EacDest);
           EacDest[FSpectrumSize - 1] := 0.0;  { Nyquist bin (half) not produced by EAC }
         end;
       finally
@@ -732,23 +759,115 @@ end;
 
 destructor TFftwAnalysis.Destroy;
 begin
-  if FReassignedMagnitudeData <> nil then
-    FreeMem(FReassignedMagnitudeData);
-  if FUnwrappedPhaseData <> nil then
-    FreeMem(FUnwrappedPhaseData);
-  if FPhaseData <> nil then
-    FreeMem(FPhaseData);
-  if FMagnitudeData <> nil then
-    FreeMem(FMagnitudeData);
-  if FEacData <> nil then
-    FreeMem(FEacData);
-  FReassignedMagnitudeData := nil;
-  FUnwrappedPhaseData := nil;
-  FPhaseData := nil;
-  FMagnitudeData := nil;
-  FEacData := nil;
+  if FLazy then
+  begin
+    { FMagnitudeData/FPhaseData/FUnwrappedPhaseData are biased pointers into the
+      transient range buffers (not separately owned) -- free the buffers instead. }
+    ClearRange;
+    if FSamples <> nil then
+      FreeMem(FSamples);
+    FSamples := nil;
+    if FEacData <> nil then
+      FreeMem(FEacData);
+    FEacData := nil;
+  end
+  else
+  begin
+    if FReassignedMagnitudeData <> nil then
+      FreeMem(FReassignedMagnitudeData);
+    if FUnwrappedPhaseData <> nil then
+      FreeMem(FUnwrappedPhaseData);
+    if FPhaseData <> nil then
+      FreeMem(FPhaseData);
+    if FMagnitudeData <> nil then
+      FreeMem(FMagnitudeData);
+    if FEacData <> nil then
+      FreeMem(FEacData);
+    FReassignedMagnitudeData := nil;
+    FUnwrappedPhaseData := nil;
+    FPhaseData := nil;
+    FMagnitudeData := nil;
+    FEacData := nil;
+  end;
   SetLength(FFrameTimes, 0);
   inherited Destroy;
+end;
+
+procedure TFftwAnalysis.ClearRange;
+begin
+  if not FLazy then
+    Exit;
+  if FRangeMag <> nil then
+    FreeMem(FRangeMag);
+  if FRangePhase <> nil then
+    FreeMem(FRangePhase);
+  if FRangeUph <> nil then
+    FreeMem(FRangeUph);
+  FRangeMag := nil;
+  FRangePhase := nil;
+  FRangeUph := nil;
+  FRangeCapacity := 0;
+  FRangeStart := -1;
+  FRangeCount := 0;
+  { biased pointers no longer valid }
+  FMagnitudeData := nil;
+  FPhaseData := nil;
+  FUnwrappedPhaseData := nil;
+end;
+
+procedure TFftwAnalysis.EnsureRange(AStart, ACount: Integer);
+var
+  Bias: Int64;
+begin
+  if not FLazy then
+    Exit;
+  if ACount <= 0 then
+    Exit;
+  if AStart < 0 then
+    AStart := 0;
+  if AStart >= FFrameCount then
+    Exit;
+  if AStart + ACount > FFrameCount then
+    ACount := FFrameCount - AStart;
+  if ACount <= 0 then
+    Exit;
+
+  { Already covered by the current range? }
+  if (FRangeMag <> nil) and (AStart >= FRangeStart) and
+     (AStart + ACount <= FRangeStart + FRangeCount) then
+    Exit;
+
+  if (FRangeMag = nil) or (ACount > FRangeCapacity) then
+  begin
+    if FRangeMag <> nil then FreeMem(FRangeMag);
+    if FRangePhase <> nil then FreeMem(FRangePhase);
+    if FRangeUph <> nil then FreeMem(FRangeUph);
+    FRangeMag := nil;
+    FRangePhase := nil;
+    FRangeUph := nil;
+    FRangeMag := GetMem(Int64(ACount) * FSpectrumSize * SizeOf(Single));
+    if FNeedPhase then
+    begin
+      FRangePhase := GetMem(Int64(ACount) * FSpectrumSize * SizeOf(Single));
+      FRangeUph := GetMem(Int64(ACount) * FSpectrumSize * SizeOf(Single));
+    end;
+    FRangeCapacity := ACount;
+  end;
+
+  ComputeStandardStftParallel(Self, FSamples, @FWindowLut[0], FNeedPhase,
+    FRangeMag, FRangePhase, FRangeUph, AStart, ACount);
+  FRangeStart := AStart;
+  FRangeCount := ACount;
+
+  { Bias so absolute-frame readers (MagnitudeAt/PhaseAt/... + point/area/tile) index
+    into the range buffer: FMagnitudeData[frame*spec+bin] == FRangeMag[(frame-AStart)*spec+bin]. }
+  Bias := Int64(AStart) * FSpectrumSize;
+  FMagnitudeData := FRangeMag - Bias;
+  if FNeedPhase then
+  begin
+    FPhaseData := FRangePhase - Bias;
+    FUnwrappedPhaseData := FRangeUph - Bias;
+  end;
 end;
 
 procedure TFftwAnalysis.GetTileBounds(var AFrameStart, AFrameCount, ABinStart,
@@ -899,6 +1018,7 @@ function TFftwAnalysis.PointQuery(ATimeSec, AFrequencyHz: Single): TFftwPointQue
 begin
   Result.FrameIndex := FrameIndexFromTime(ATimeSec);
   Result.BinIndex := BinIndexFromFrequency(AFrequencyHz);
+  EnsureRange(Result.FrameIndex, 1);
   Result.FrameTimeSec := FrameTime(Result.FrameIndex);
   Result.BinHz := BinHz(Result.BinIndex);
   Result.Value := DataValueAt(Result.FrameIndex, Result.BinIndex);
@@ -911,6 +1031,7 @@ begin
   Result.Scaled := MagnitudeToConfiguredScaled(FConfig, Result.Magnitude);
   Result.Phase := PhaseAt(Result.FrameIndex, Result.BinIndex);
   Result.UnwrappedPhase := UnwrappedPhaseAt(Result.FrameIndex, Result.BinIndex);
+  ClearRange;
 end;
 
 function TFftwAnalysis.AreaQuery(ATimeStartSec, ATimeEndSec,
@@ -941,6 +1062,7 @@ begin
   Result.FrameEnd := FrameIndexFromTime(ATimeEndSec);
   Result.BinStart := BinIndexFromFrequency(AFreqStartHz);
   Result.BinEnd := BinIndexFromFrequency(AFreqEndHz);
+  EnsureRange(Result.FrameStart, Result.FrameEnd - Result.FrameStart + 1);
   Result.CellCount := 0;
   Result.MeanValue := 0.0;
   Result.MeanMagnitude := 0.0;
@@ -1003,6 +1125,7 @@ begin
     Result.MeanValue := SumValue / Result.CellCount;
     Result.MeanMagnitude := SumMag / Result.CellCount;
   end;
+  ClearRange;
 end;
 
 end.
