@@ -11,7 +11,7 @@ program SpectrumCoreFftwWorkerProbe;
 {$apptype console}
 
 uses
-  SysUtils, Math,
+  SysUtils, Math, base64,
   fpjson, jsonparser,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreFftwAnalysis,
@@ -557,6 +557,9 @@ var
   { SF11.5: bounded-oversample max-pool for the display-res path. }
   KPool: Integer;
   SubStride: Integer;
+  { SF11.6: base64 float32 blob emit. }
+  OutBins: array of Single;
+  RawBytes: AnsiString;
 begin
   if AUseConfiguredRange then
   begin
@@ -712,27 +715,24 @@ begin
       Write(JsonFloat(BinFrequenciesHz[BinIdx]));
     end;
     Write(']');
-    Write(',"frames":[');
+    { SF11.6: emit the bin matrix as a base64 little-endian Float32 blob (row-major
+      [frame][bin]) instead of per-bin JSON -> no FloatToStrF over the bulk data. The
+      empty "frames" array keeps the field present for older readers. }
+    SetLength(OutBins, EmitFrames * ADisplayBinCount);
     for FrameIdx := 0 to EmitFrames - 1 do
-    begin
-      if FrameIdx > 0 then
-        Write(',');
-      SrcFrame := FrameIdx * Factor;
-      Write('{"frameIndex":', AFrameStart + SrcFrame);
-      Write(',"timeSec":', JsonFloat(AAnalysis.FrameTime(AFrameStart + SrcFrame)));
-      Write(',"bins":[');
       for BinIdx := 0 to ADisplayBinCount - 1 do
       begin
-        if BinIdx > 0 then
-          Write(',');
         if UsePyramid then
-          Write(JsonFloat(Pyr.Value(AZoom, FrameIdx, BinIdx)))
+          OutBins[(FrameIdx * ADisplayBinCount) + BinIdx] := Pyr.Value(AZoom, FrameIdx, BinIdx)
         else
-          Write(JsonFloat(TileValues[(FrameIdx * ADisplayBinCount) + BinIdx]));
+          OutBins[(FrameIdx * ADisplayBinCount) + BinIdx] := TileValues[(FrameIdx * ADisplayBinCount) + BinIdx];
       end;
-      Write(']}');
-    end;
-    Write(']}');
+    RawBytes := '';
+    if Length(OutBins) > 0 then
+      SetString(RawBytes, PAnsiChar(@OutBins[0]), Length(OutBins) * SizeOf(Single));
+    Write(',"frames":[]');
+    Write(',"binsB64":"', EncodeStringBase64(RawBytes), '"');
+    Write('}');
     WriteLn;
     Flush(Output);
   finally
