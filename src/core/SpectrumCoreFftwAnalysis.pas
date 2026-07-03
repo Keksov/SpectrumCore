@@ -119,6 +119,12 @@ type
       pixel. Returns the actual column count computed (clamped to the available frames).
       Lazy magnitude/phase/uphase/pitch modes only; ClearRange frees the buffer. }
     function EnsureColumns(ABaseFrame, AStride, AColumns: Integer): Integer;
+    { SF11.5: like EnsureColumns but computes AGroups*AGroupSize decimated sub-frames at
+      ASubStride and MAX-POOLs each group of AGroupSize into one column (magnitude only),
+      presented as AGroups contiguous frames (bias 0). Restores the overview's peak
+      preservation at ~1/AGroupSize of the full-res cost, while keeping the frequency
+      interpolation at one pass per output column. Returns the actual pooled column count. }
+    function EnsureColumnsMaxPooled(ABaseFrame, ASubStride, AGroups, AGroupSize: Integer): Integer;
     procedure ClearRange;
     procedure GetTileBounds(var AFrameStart, AFrameCount, ABinStart, ABinCount: Integer);
     function FrameTime(AFrameIndex: Integer): Single; inline;
@@ -934,6 +940,61 @@ begin
     FUnwrappedPhaseData := FRangeUph;
   end;
   Result := AColumns;
+end;
+
+function TFftwAnalysis.EnsureColumnsMaxPooled(ABaseFrame, ASubStride,
+  AGroups, AGroupSize: Integer): Integer;
+var
+  ActualSub, G, S, J, SrcIdx: Integer;
+  V: Single;
+  OutRow, InRow: PSingle;
+begin
+  Result := 0;
+  if AGroupSize < 1 then
+    AGroupSize := 1;
+  { Pooling is magnitude-only (max of phase is meaningless); phase/uphase fall back to
+    one column per group. }
+  if (AGroupSize = 1) or FNeedPhase then
+  begin
+    Result := EnsureColumns(ABaseFrame, ASubStride, AGroups);
+    Exit;
+  end;
+
+  ActualSub := EnsureColumns(ABaseFrame, ASubStride, AGroups * AGroupSize);
+  if ActualSub < 1 then
+    Exit;
+
+  { Max-pool each group of AGroupSize consecutive sub-columns into column G, in place at
+    the front of FRangeMag. Output slot G (<= G*AGroupSize) is only read as an input by an
+    earlier group (already processed), so the forward in-place pass is safe. }
+  for G := 0 to AGroups - 1 do
+  begin
+    if G * AGroupSize >= ActualSub then
+      Break;
+    OutRow := FRangeMag + Int64(G) * FSpectrumSize;
+    InRow := FRangeMag + Int64(G * AGroupSize) * FSpectrumSize;
+    if OutRow <> InRow then
+      Move(InRow^, OutRow^, FSpectrumSize * SizeOf(Single));
+    for J := 1 to AGroupSize - 1 do
+    begin
+      SrcIdx := G * AGroupSize + J;
+      if SrcIdx >= ActualSub then
+        Break;
+      InRow := FRangeMag + Int64(SrcIdx) * FSpectrumSize;
+      for S := 0 to FSpectrumSize - 1 do
+      begin
+        V := InRow[S];
+        if V > OutRow[S] then
+          OutRow[S] := V;
+      end;
+    end;
+    Inc(Result);
+  end;
+
+  { Present the pooled columns as contiguous frames 0..Result-1 (bias 0). }
+  FRangeStart := 0;
+  FRangeCount := Result;
+  FMagnitudeData := FRangeMag;
 end;
 
 procedure TFftwAnalysis.GetTileBounds(var AFrameStart, AFrameCount, ABinStart,

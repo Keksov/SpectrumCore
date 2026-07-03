@@ -30,6 +30,12 @@ uses
   SpectrumCoreTransformKernel,
   SpectrumCoreAuxTransformRequests;
 
+const
+  { SF11.5: max FFTs computed per emitted column in the display-resolution path. Each
+    output column max-pools up to this many sub-samples of its full-res frame bucket,
+    restoring the old max-pool quality; the extra FFTs are ~free (JSON emit is the floor). }
+  DISPLAY_RES_MAX_OVERSAMPLE = 32;
+
 var
   Current: TFftwAnalysis = nil;
   AuxKernel: TTransformKernel = nil;
@@ -548,6 +554,9 @@ var
   CacheKey: Int64;
   CachedVals: TTileFloatArray;
   CacheHit: Boolean;
+  { SF11.5: bounded-oversample max-pool for the display-res path. }
+  KPool: Integer;
+  SubStride: Integer;
 begin
   if AUseConfiguredRange then
   begin
@@ -585,14 +594,27 @@ begin
   if (AZoom > 0) and AAnalysis.IsLazy and
      (AAnalysis.Config.DataMode <> admPitchEAC) then
   begin
-    { SF11.4 (Audacity-style): compute ONE FFT per emitted column at stride Factor
-      (display resolution) instead of the full-res STFT over the whole span + max-pool.
-      EnsureColumns presents the decimated columns as contiguous frames 0..EmitFrames-1,
-      so ComputeTileValues maps each straight to display bins. No pyramid. }
+    { SF11.4 (Audacity-style) + SF11.5 (bounded-oversample max-pool): the display-res
+      path computes only a handful of FFTs per emitted column instead of the full-res
+      STFT over the whole span. Each output column covers a bucket of `Factor` full-res
+      frames; we compute K = min(Factor, DISPLAY_RES_MAX_OVERSAMPLE) frames spread across
+      the bucket (sub-stride Factor/K) and take the MAX per display bin, restoring the old
+      max-pool's bright/transient-preserving look at a fraction of the cost (JSON emit is
+      the floor anyway). Shallow zoom (Factor<=K) computes the whole bucket = full quality. }
     Factor := 1 shl AZoom;
     EmitFrames := (AFrameCount + Factor - 1) div Factor;
     if EmitFrames < 1 then EmitFrames := 1;
-    EmitFrames := AAnalysis.EnsureColumns(AFrameStart, Factor, EmitFrames);
+
+    KPool := Factor;
+    if KPool > DISPLAY_RES_MAX_OVERSAMPLE then KPool := DISPLAY_RES_MAX_OVERSAMPLE;
+    if KPool < 1 then KPool := 1;
+    SubStride := Factor div KPool;
+    if SubStride < 1 then SubStride := 1;
+
+    { Compute KPool decimated sub-frames per column and MAX-POOL the raw magnitude
+      spectra into EmitFrames pooled columns; the per-column frequency interpolation then
+      runs once per output column (not once per sub-frame). }
+    EmitFrames := AAnalysis.EnsureColumnsMaxPooled(AFrameStart, SubStride, EmitFrames, KPool);
     if EmitFrames < 1 then EmitFrames := 1;
     SetLength(TileValues, EmitFrames * ADisplayBinCount);
     try
