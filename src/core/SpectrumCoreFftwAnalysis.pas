@@ -113,6 +113,12 @@ type
     { Opt C: ensure [AStart, AStart+ACount) magnitude(+phase) is computed (lazy modes);
       no-op for the eager reassignment path. ClearRange frees the transient buffer. }
     procedure EnsureRange(AStart, ACount: Integer);
+    { SF11.4: Audacity-style display-resolution STFT. Compute AColumns decimated frames
+      (column c = absolute frame ABaseFrame + c*AStride) into the range buffer and present
+      them as contiguous frames 0..N-1 (bias 0) so tile readers see one column per emitted
+      pixel. Returns the actual column count computed (clamped to the available frames).
+      Lazy magnitude/phase/uphase/pitch modes only; ClearRange frees the buffer. }
+    function EnsureColumns(ABaseFrame, AStride, AColumns: Integer): Integer;
     procedure ClearRange;
     procedure GetTileBounds(var AFrameStart, AFrameCount, ABinStart, ABinCount: Integer);
     function FrameTime(AFrameIndex: Integer): Single; inline;
@@ -142,6 +148,9 @@ type
     property FftLength: Integer read FFftLength;
     property DurationSec: Single read FDurationSec;
     property Config: TSpectrumAnalysisConfig read FConfig;
+    { SF11.4: true for lazy magnitude/phase/uphase/pitch modes (EnsureColumns available);
+      false for the eager reassignment path. }
+    property IsLazy: Boolean read FLazy;
   end;
 
 implementation
@@ -168,9 +177,10 @@ type
     Plan: TFftwfPlan;
     InBuf: PSingle;
     OutBuf: PFftwfComplex;
-    StartFrame: Integer;
+    StartFrame: Integer;      { SF11.4: column index range [StartFrame, EndFrame) }
     EndFrame: Integer;
-    BaseFrame: Integer;
+    BaseFrame: Integer;       { absolute frame of column 0 }
+    Stride: Integer;          { SF11.4: absolute frame = BaseFrame + col*Stride (1 = contiguous) }
     NeedPhase: Boolean;
     DestMag: PSingle;
     DestPhase: PSingle;
@@ -182,7 +192,7 @@ type
 procedure TStftFrameWorker.Execute;
 var
   A: TFftwAnalysis;
-  FrameIdx, Index, BinIdx, PadLeft, WinSize, SpecSize, Hop: Integer;
+  ColIdx, Index, BinIdx, PadLeft, WinSize, SpecSize, Hop: Integer;
   FrameOffset: Int64;
   Mag, Phase: Single;
   MagnitudeDest, PhaseDest, UnwrappedPhaseDest: PSingle;
@@ -196,13 +206,15 @@ begin
     PadLeft := (A.FFftLength - WinSize) div 2;
     { The padding region stays zero; only the centered window region is overwritten. }
     FillChar(InBuf^, A.FFftLength * SizeOf(Single), 0);
-    for FrameIdx := StartFrame to EndFrame - 1 do
+    { SF11.4: iterate COLUMNS; column ColIdx maps to absolute frame BaseFrame+ColIdx*Stride
+      and to the ColIdx-th output row. Stride=1 is the contiguous full-res path. }
+    for ColIdx := StartFrame to EndFrame - 1 do
     begin
-      FrameOffset := Int64(FrameIdx) * Hop;
+      FrameOffset := Int64(BaseFrame + Int64(ColIdx) * Stride) * Hop;
       for Index := 0 to WinSize - 1 do
         InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
       fftwf_execute(Plan);
-      MagnitudeDest := DestMag + Int64(FrameIdx - BaseFrame) * SpecSize;
+      MagnitudeDest := DestMag + Int64(ColIdx) * SpecSize;
       for BinIdx := 0 to SpecSize - 1 do
       begin
         Mag := Sqrt(OutBuf[BinIdx].Re * OutBuf[BinIdx].Re +
@@ -214,8 +226,8 @@ begin
       end;
       if NeedPhase then
       begin
-        PhaseDest := DestPhase + Int64(FrameIdx - BaseFrame) * SpecSize;
-        UnwrappedPhaseDest := DestUph + Int64(FrameIdx - BaseFrame) * SpecSize;
+        PhaseDest := DestPhase + Int64(ColIdx) * SpecSize;
+        UnwrappedPhaseDest := DestUph + Int64(ColIdx) * SpecSize;
         for BinIdx := 0 to SpecSize - 1 do
         begin
           Phase := ArcTan2(OutBuf[BinIdx].Im, OutBuf[BinIdx].Re);
@@ -236,9 +248,9 @@ end;
   distinct plans/buffers is. }
 procedure ComputeStandardStftParallel(A: TFftwAnalysis; ASamples, AWindow: PSingle;
   ANeedPhase: Boolean; ADestMag, ADestPhase, ADestUph: PSingle;
-  ABaseFrame, AFrameCount: Integer);
+  ABaseFrame, AFrameCount: Integer; AStride: Integer = 1);
 var
-  NumThreads, I, Chunk, StartF, EndAll: Integer;
+  NumThreads, I, Chunk, StartF: Integer;
   Workers: array of TStftFrameWorker;
   Plans: array of TFftwfPlan;
   InMems, OutMems: array of Pointer;
@@ -246,7 +258,7 @@ var
 begin
   if AFrameCount <= 0 then
     Exit;
-  EndAll := ABaseFrame + AFrameCount;
+  if AStride < 1 then AStride := 1;
   NumThreads := TThread.ProcessorCount;
   if NumThreads < 1 then NumThreads := 1;
   if NumThreads > 32 then NumThreads := 32;
@@ -269,8 +281,10 @@ begin
         raise Exception.Create('FFTW analysis: failed to create r2c plan (thread)');
     end;
 
+    { Chunk over COLUMN indices [0, AFrameCount); column c -> absolute frame
+      ABaseFrame + c*AStride, output row c. }
     Chunk := (AFrameCount + NumThreads - 1) div NumThreads;
-    StartF := ABaseFrame;
+    StartF := 0;
     for I := 0 to NumThreads - 1 do
     begin
       Workers[I] := TStftFrameWorker.Create(True);
@@ -283,12 +297,13 @@ begin
       Workers[I].OutBuf := PFftwfComplex(OutMems[I]);
       Workers[I].NeedPhase := ANeedPhase;
       Workers[I].BaseFrame := ABaseFrame;
+      Workers[I].Stride := AStride;
       Workers[I].DestMag := ADestMag;
       Workers[I].DestPhase := ADestPhase;
       Workers[I].DestUph := ADestUph;
       Workers[I].StartFrame := StartF;
-      if StartF + Chunk > EndAll then
-        Workers[I].EndFrame := EndAll
+      if StartF + Chunk > AFrameCount then
+        Workers[I].EndFrame := AFrameCount
       else
         Workers[I].EndFrame := StartF + Chunk;
       StartF := Workers[I].EndFrame;
@@ -868,6 +883,57 @@ begin
     FPhaseData := FRangePhase - Bias;
     FUnwrappedPhaseData := FRangeUph - Bias;
   end;
+end;
+
+function TFftwAnalysis.EnsureColumns(ABaseFrame, AStride, AColumns: Integer): Integer;
+begin
+  Result := 0;
+  if not FLazy then
+    Exit;
+  if AStride < 1 then AStride := 1;
+  if AColumns <= 0 then
+    Exit;
+  if ABaseFrame < 0 then
+    ABaseFrame := 0;
+  if ABaseFrame >= FFrameCount then
+    Exit;
+  { Clamp so the last column's frame (ABaseFrame + (AColumns-1)*AStride) stays in range. }
+  if ABaseFrame + Int64(AColumns - 1) * AStride > FFrameCount - 1 then
+    AColumns := ((FFrameCount - 1 - ABaseFrame) div AStride) + 1;
+  if AColumns <= 0 then
+    Exit;
+
+  if (FRangeMag = nil) or (AColumns > FRangeCapacity) then
+  begin
+    if FRangeMag <> nil then FreeMem(FRangeMag);
+    if FRangePhase <> nil then FreeMem(FRangePhase);
+    if FRangeUph <> nil then FreeMem(FRangeUph);
+    FRangeMag := nil;
+    FRangePhase := nil;
+    FRangeUph := nil;
+    FRangeMag := GetMem(Int64(AColumns) * FSpectrumSize * SizeOf(Single));
+    if FNeedPhase then
+    begin
+      FRangePhase := GetMem(Int64(AColumns) * FSpectrumSize * SizeOf(Single));
+      FRangeUph := GetMem(Int64(AColumns) * FSpectrumSize * SizeOf(Single));
+    end;
+    FRangeCapacity := AColumns;
+  end;
+
+  ComputeStandardStftParallel(Self, FSamples, @FWindowLut[0], FNeedPhase,
+    FRangeMag, FRangePhase, FRangeUph, ABaseFrame, AColumns, AStride);
+
+  { Present the decimated columns as contiguous frames 0..AColumns-1 (bias 0), so tile
+    readers (InterpolatedDataValueAtFrequency(col, ...)) index the emitted columns. }
+  FRangeStart := 0;
+  FRangeCount := AColumns;
+  FMagnitudeData := FRangeMag;
+  if FNeedPhase then
+  begin
+    FPhaseData := FRangePhase;
+    FUnwrappedPhaseData := FRangeUph;
+  end;
+  Result := AColumns;
 end;
 
 procedure TFftwAnalysis.GetTileBounds(var AFrameStart, AFrameCount, ABinStart,

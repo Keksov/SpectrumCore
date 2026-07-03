@@ -575,66 +575,89 @@ begin
   BuildTileFrequencyMap(AAnalysis.Config, RangeStartHz, RangeStopHz,
     ADisplayBinCount, BinFrequenciesHz);
 
-  { W3: whole-tile budgeted cache in front of the row-reuse TileCache. The cached
-    tile is the full-resolution values (zoom-independent); on a hit we skip the
-    expensive per-frame frequency interpolation and just (re)apply the zoom below. }
-  CacheKey := ComputeTileCacheKey(AAnalysis, AFrameStart, AFrameCount,
-    ADisplayBinCount, RangeStartHz, RangeStopHz);
-  SetLength(TileValues, AFrameCount * ADisplayBinCount);
-  CacheHit := False;
-  if (TileResultCache <> nil) and
-     TileResultCache.TryGet(CacheKey, CachedVals) and
-     (Length(CachedVals) = AFrameCount * ADisplayBinCount) then
-  begin
-    if Length(TileValues) > 0 then
-      Move(CachedVals[0], TileValues[0], Length(TileValues) * SizeOf(Single));
-    CacheHit := True;
-  end
-  else
-  begin
-    CopyBegin := 0;
-    CopyEnd := 0;
-    OldX0 := 0;
-    Correction := 0.0;
-    if CanReuseTileCache(Signature, AFrameCount, ADisplayBinCount,
-       RangeStartHz, RangeStopHz) then
-      FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
-        Signature, OldX0, Correction, CopyBegin, CopyEnd);
-
-    { Opt C: compute this tile's frame range on demand (lazy modes) before reading. }
-    AAnalysis.EnsureRange(AFrameStart, AFrameCount);
-    try
-      ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
-        CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
-    finally
-      AAnalysis.ClearRange;
-    end;
-
-    ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
-    FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
-    if Length(TileValues) > 0 then
-      Move(TileValues[0], TileCache.Values[0], Length(TileValues) * SizeOf(Single));
-    TileCacheRangeStartHz := RangeStartHz;
-    TileCacheRangeStopHz := RangeStopHz;
-    if TileResultCache <> nil then
-      TileResultCache.Put(CacheKey, TileValues);
-  end;
-
-  { Zoom>0: emit the max-pooled tier `zoom` (downsampled in time by 2^zoom) using
-    the tested overview pyramid built over this tile's full-resolution values.
-    Zoom 0 (default) is byte-identical to the legacy full-resolution response. }
   if AZoom < 0 then AZoom := 0;
-  UsePyramid := (AZoom > 0) and (AFrameCount > 0) and (ADisplayBinCount > 0);
   Pyr := nil;
   Factor := 1;
   EmitFrames := AFrameCount;
-  if UsePyramid then
+  UsePyramid := False;
+  CacheHit := False;
+
+  if (AZoom > 0) and AAnalysis.IsLazy and
+     (AAnalysis.Config.DataMode <> admPitchEAC) then
   begin
-    Pyr := TOverviewPyramid.Create(@TileValues[0], AFrameCount, ADisplayBinCount, 1);
-    if AZoom > Pyr.TierCount - 1 then
-      AZoom := Pyr.TierCount - 1;
-    EmitFrames := Pyr.TierFrameCount(AZoom);
-    Factor := Pyr.DownsampleFactor(AZoom);
+    { SF11.4 (Audacity-style): compute ONE FFT per emitted column at stride Factor
+      (display resolution) instead of the full-res STFT over the whole span + max-pool.
+      EnsureColumns presents the decimated columns as contiguous frames 0..EmitFrames-1,
+      so ComputeTileValues maps each straight to display bins. No pyramid. }
+    Factor := 1 shl AZoom;
+    EmitFrames := (AFrameCount + Factor - 1) div Factor;
+    if EmitFrames < 1 then EmitFrames := 1;
+    EmitFrames := AAnalysis.EnsureColumns(AFrameStart, Factor, EmitFrames);
+    if EmitFrames < 1 then EmitFrames := 1;
+    SetLength(TileValues, EmitFrames * ADisplayBinCount);
+    try
+      ComputeTileValues(AAnalysis, 0, EmitFrames, ADisplayBinCount,
+        0, 0, 0, BinFrequenciesHz, TileCache.Values, TileValues);
+    finally
+      AAnalysis.ClearRange;
+    end;
+  end
+  else
+  begin
+    { Full-resolution path (zoom=0 / narrow views / eager reassignment). W3 whole-tile
+      cache in front of the row-reuse TileCache; on a hit skip the per-frame frequency
+      interpolation and just (re)apply the zoom pyramid below. }
+    CacheKey := ComputeTileCacheKey(AAnalysis, AFrameStart, AFrameCount,
+      ADisplayBinCount, RangeStartHz, RangeStopHz);
+    SetLength(TileValues, AFrameCount * ADisplayBinCount);
+    if (TileResultCache <> nil) and
+       TileResultCache.TryGet(CacheKey, CachedVals) and
+       (Length(CachedVals) = AFrameCount * ADisplayBinCount) then
+    begin
+      if Length(TileValues) > 0 then
+        Move(CachedVals[0], TileValues[0], Length(TileValues) * SizeOf(Single));
+      CacheHit := True;
+    end
+    else
+    begin
+      CopyBegin := 0;
+      CopyEnd := 0;
+      OldX0 := 0;
+      Correction := 0.0;
+      if CanReuseTileCache(Signature, AFrameCount, ADisplayBinCount,
+         RangeStartHz, RangeStopHz) then
+        FindViewportCopyRange(TileCache.Where, TileCache.Len, AFrameCount,
+          Signature, OldX0, Correction, CopyBegin, CopyEnd);
+
+      { Opt C: compute this tile's frame range on demand (lazy modes) before reading. }
+      AAnalysis.EnsureRange(AFrameStart, AFrameCount);
+      try
+        ComputeTileValues(AAnalysis, AFrameStart, AFrameCount, ADisplayBinCount,
+          CopyBegin, CopyEnd, OldX0, BinFrequenciesHz, TileCache.Values, TileValues);
+      finally
+        AAnalysis.ClearRange;
+      end;
+
+      ViewportCacheGrow(TileCache, AFrameCount, ADisplayBinCount, Signature);
+      FillViewportWhere(TileCache.Where, AFrameCount, True, Correction, Signature);
+      if Length(TileValues) > 0 then
+        Move(TileValues[0], TileCache.Values[0], Length(TileValues) * SizeOf(Single));
+      TileCacheRangeStartHz := RangeStartHz;
+      TileCacheRangeStopHz := RangeStopHz;
+      if TileResultCache <> nil then
+        TileResultCache.Put(CacheKey, TileValues);
+    end;
+
+    { Zoom>0 (full-res path): emit the max-pooled tier via the overview pyramid. }
+    UsePyramid := (AZoom > 0) and (AFrameCount > 0) and (ADisplayBinCount > 0);
+    if UsePyramid then
+    begin
+      Pyr := TOverviewPyramid.Create(@TileValues[0], AFrameCount, ADisplayBinCount, 1);
+      if AZoom > Pyr.TierCount - 1 then
+        AZoom := Pyr.TierCount - 1;
+      EmitFrames := Pyr.TierFrameCount(AZoom);
+      Factor := Pyr.DownsampleFactor(AZoom);
+    end;
   end;
 
   try
