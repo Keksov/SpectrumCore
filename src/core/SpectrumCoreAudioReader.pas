@@ -200,6 +200,141 @@ begin
   end;
 end;
 
+{ SF11.7: decode ALL channels of a libsndfile input in a single pass into one PSingle
+  buffer per channel (caller owns each). Same decode cost as SndfileLoadChannel but
+  keeps every channel, so a stereo file is decoded once instead of once per channel. }
+type
+  TChannelBuffers = array of PSingle;
+
+function SndfileLoadAllChannels(const APath: string;
+  out AInfo: TWavInfo; out ASampleCount: Int64): TChannelBuffers;
+const
+  FRAME_BATCH = 4096;
+var
+  Info: TSF_INFO;
+  H: TSNDFILE_HANDLE;
+  Buf: array of cfloat;
+  Total: Int64;
+  Got: Tuos_count_t;
+  i, c, N: Integer;
+begin
+  Result := nil;
+  if not EnsureSndfile then
+    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [SNDFILE_DLL]);
+
+  FillChar(Info, SizeOf(Info), 0);
+  H := sf_open(APath, SFM_READ, Info);
+  if H = nil then
+    raise EAudioError.CreateFmt('audio: libsndfile could not open %s', [APath]);
+  try
+    N := Info.channels;
+    if N < 1 then
+      raise EAudioError.CreateFmt('audio: %s has no channels', [APath]);
+
+    FillChar(AInfo, SizeOf(AInfo), 0);
+    AInfo.SampleRate    := LongWord(Info.samplerate);
+    AInfo.Channels      := N;
+    AInfo.SampleCount   := Int64(Info.frames);
+    AInfo.Format        := wfFloat32;
+    AInfo.BytesPerFrame := N * SizeOf(Single);
+    AInfo.DataOffset    := 0;
+
+    SetLength(Result, N);
+    if Info.frames <= 0 then
+    begin
+      ASampleCount := 0;
+      for c := 0 to N - 1 do
+        Result[c] := GetMem(SizeOf(Single)); { non-nil, empty }
+      Exit;
+    end;
+
+    for c := 0 to N - 1 do
+      Result[c] := GetMem(Int64(Info.frames) * SizeOf(Single));
+    SetLength(Buf, FRAME_BATCH * N);
+
+    Total := 0;
+    repeat
+      Got := sf_readf_float(H, @Buf[0], FRAME_BATCH);
+      if Got <= 0 then
+        Break;
+      for i := 0 to Integer(Got) - 1 do
+        for c := 0 to N - 1 do
+          (Result[c] + Total + i)^ := Single(Buf[i * N + c]);
+      Inc(Total, Got);
+    until Total >= Int64(Info.frames);
+
+    ASampleCount := Total;
+  finally
+    sf_close(H);
+  end;
+end;
+
+{ SF11.7: 1-file shared-decode cache. A stereo file's two channel opens arrive
+  back-to-back (serial stdio); the first decodes all channels and stashes the siblings
+  here, the second takes its channel from the cache -> the FLAC is decoded once. Peak
+  memory is unchanged (each analysis keeps its channel anyway); only the not-yet-taken
+  sibling buffers are held transiently, bounded to one file, freed on the next miss. }
+var
+  GDecodeCachePath:  string = '';
+  GDecodeCacheBufs:  TChannelBuffers = nil;
+  GDecodeCacheInfo:  TWavInfo;
+  GDecodeCacheCount: Int64 = 0;
+
+procedure FreeDecodeCache;
+var
+  i: Integer;
+begin
+  for i := 0 to High(GDecodeCacheBufs) do
+    if GDecodeCacheBufs[i] <> nil then
+      FreeMem(GDecodeCacheBufs[i]);
+  GDecodeCacheBufs := nil;
+  GDecodeCachePath := '';
+  GDecodeCacheCount := 0;
+end;
+
+function DecodeCacheAllTaken: Boolean;
+var
+  i: Integer;
+begin
+  Result := True;
+  for i := 0 to High(GDecodeCacheBufs) do
+    if GDecodeCacheBufs[i] <> nil then
+      Exit(False);
+end;
+
+function SndfileLoadChannelCached(const APath: string; AChannelIdx: Integer;
+  out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
+begin
+  { Cache hit for this file + a channel not yet taken -> transfer ownership out. }
+  if (GDecodeCachePath = APath) and (AChannelIdx >= 0) and
+     (AChannelIdx <= High(GDecodeCacheBufs)) and (GDecodeCacheBufs[AChannelIdx] <> nil) then
+  begin
+    Result := GDecodeCacheBufs[AChannelIdx];
+    GDecodeCacheBufs[AChannelIdx] := nil;
+    AInfo := GDecodeCacheInfo;
+    ASampleCount := GDecodeCacheCount;
+    if DecodeCacheAllTaken then
+      FreeDecodeCache;
+    Exit;
+  end;
+
+  { Miss: drop any previous cache, decode all channels once, take the requested one. }
+  FreeDecodeCache;
+  GDecodeCacheBufs := SndfileLoadAllChannels(APath, GDecodeCacheInfo, GDecodeCacheCount);
+  GDecodeCachePath := APath;
+  if (AChannelIdx < 0) or (AChannelIdx > High(GDecodeCacheBufs)) then
+  begin
+    FreeDecodeCache;
+    raise EAudioError.CreateFmt('audio: channel %d out of range', [AChannelIdx]);
+  end;
+  Result := GDecodeCacheBufs[AChannelIdx];
+  GDecodeCacheBufs[AChannelIdx] := nil;
+  AInfo := GDecodeCacheInfo;
+  ASampleCount := GDecodeCacheCount;
+  if DecodeCacheAllTaken then
+    FreeDecodeCache;
+end;
+
 function EnsureMpg123: Boolean;
 begin
   if not GMpg123Ready then
@@ -375,7 +510,8 @@ begin
     afkWav:
       Result := WavLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
     afkSndfile:
-      Result := SndfileLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
+      { SF11.7: shared-decode cache so a stereo flac/ogg is decoded once, not per channel. }
+      Result := SndfileLoadChannelCached(APath, AChannelIdx, AInfo, ASampleCount);
     afkMp3:
       Result := Mp3LoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
     afkOpus:
@@ -391,5 +527,8 @@ initialization
     their float synthesis trip EInvalidOp. Mask them so decoding behaves like C. }
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
     exOverflow, exUnderflow, exPrecision]);
+
+finalization
+  FreeDecodeCache;  { SF11.7: release any stashed sibling-channel buffers on unload }
 
 end.
