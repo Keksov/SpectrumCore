@@ -155,8 +155,12 @@ begin
 
   while br1 < br2 do
   begin
+    { The twiddle is the (sin, cos) pair stored at ADJACENT SinTable slots
+      FBitReversed[i] and FBitReversed[i]+1 (see the constructor). The original
+      Audacity reads `SinTable[*br1]` / `SinTable[*br1 + 1]`; `br1[1]` here would read
+      SinTable[FBitReversed[i+1]] (a different bin's twiddle) -> the N/2-k mirror fold. }
     sinv := FSinTable[br1[0]];
-    cosv := FSinTable[br1[1]];
+    cosv := FSinTable[br1[0] + 1];
     A    := @buffer[br1^];
     B    := @buffer[br2^];
 
@@ -177,8 +181,9 @@ begin
     Dec(br2);
   end;
 
-  { Center bin conjugate }
-  A    := buffer + br1[1];
+  { Center bin conjugate. Original: `A = buffer + *br1 + 1` (= buffer[FBitReversed[c]+1]);
+    `buffer + br1[1]` would offset by FBitReversed[c+1] instead. }
+  A    := buffer + br1[0] + 1;
   A^   := -A^;
 
   { Pack DC and Nyquist into buffer[0..1] }
@@ -205,7 +210,7 @@ begin
   while A < B do
   begin
     sinv := FSinTable[br1^];
-    cosv := FSinTable[br1[1]];
+    cosv := FSinTable[br1^ + 1];  { adjacent cos slot, not FBitReversed[i+1] (mirror bug) }
 
     HRminus := A^  - B^;
     HRplus  := HRminus + B^ * 2;
