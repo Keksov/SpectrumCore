@@ -1010,11 +1010,15 @@ begin
       TileCacheAnalysisToken := Siblings[I].Token;
       Exit(Siblings[I].AnalysisObj);
     end;
-  { Not cached yet -> build a lazy sibling with the override window (75% overlap for a
-    dense enough frame grid). Decode is cached (SF11.7), so this is cheap. }
+  { Not cached yet -> build a lazy sibling with the override window. Inherit the BASE hop
+    so the sibling's frame grid has the SAME density as the base: same column/FFT count per
+    tile (no slowdown), but each FFT is over the smaller override window (~cheaper AND sharper
+    in time). Clamp hop to the window so a small override window never leaves gaps. Decode is
+    cached (SF11.7), so creation is cheap. }
   Config := ABase.Config;
   Config.WindowSize := AWindowOverride;
-  Config.HopSize := AWindowOverride div 4;
+  Config.HopSize := ABase.HopSize;
+  if Config.HopSize > AWindowOverride then Config.HopSize := AWindowOverride;
   if Config.HopSize < 1 then Config.HopSize := 1;
   Sib := TFftwAnalysis.Create(Config);
   Inc(TileCacheAnalysisToken);
