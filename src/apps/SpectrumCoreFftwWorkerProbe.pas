@@ -889,6 +889,23 @@ type
 var
   Analyses: array of TAnalysisSlot;
 
+{ SF17.4 (variant C): per-tile window override. A `get-tile` with `windowOverride` is
+  served from a lazy SIBLING analysis built with that window over the same source/channel
+  (decode is cached, so creation is cheap; lazy => no whole-track STFT, only the visible
+  tile's columns are computed). Siblings are keyed by (base analysisId, window) and freed
+  when the base closes. This avoids the whole-track reconfigure the owner reported. }
+type
+  TSiblingSlot = record
+    BaseId: string;
+    Window: Integer;
+    AnalysisObj: TFftwAnalysis;
+    Token: Integer;
+  end;
+var
+  Siblings: array of TSiblingSlot;
+
+procedure FreeSiblingsFor(const ABaseId: string); forward;
+
 function FindAnalysisSlot(const AAnalysisId: string): Integer;
 var
   I: Integer;
@@ -924,6 +941,7 @@ begin
   Idx := FindAnalysisSlot(AAnalysisId);
   if Idx < 0 then
     Exit;
+  FreeSiblingsFor(AAnalysisId); // SF17.4: drop this base's override siblings too
   if Assigned(Analyses[Idx].AnalysisObj) then
   begin
     if Current = Analyses[Idx].AnalysisObj then
@@ -941,6 +959,9 @@ var
   CurrentInRegistry: Boolean;
 begin
   CurrentInRegistry := False;
+  for I := 0 to High(Siblings) do // SF17.4: free every override sibling first
+    Siblings[I].AnalysisObj.Free;
+  SetLength(Siblings, 0);
   for I := 0 to High(Analyses) do
   begin
     if Analyses[I].AnalysisObj = Current then
@@ -968,6 +989,61 @@ begin
   end;
   if Current = nil then
     raise Exception.Create('no active analysis; call open-analysis first');
+end;
+
+{ SF17.4: get (or lazily create) the override-window sibling for a base analysis. Returns
+  the base itself when no override applies (override <= 0, equals the base window, or the
+  base is not lazy -- e.g. reassignment, which is inherently whole-track). Selecting a
+  sibling also switches the tile-cache token so its cache stays isolated from the base's. }
+function ResolveTileAnalysis(ABase: TFftwAnalysis; AWindowOverride: Integer): TFftwAnalysis;
+var
+  I: Integer;
+  Config: TSpectrumAnalysisConfig;
+  Sib: TFftwAnalysis;
+begin
+  Result := ABase;
+  if (AWindowOverride <= 0) or (AWindowOverride = ABase.WindowSize) or (not ABase.IsLazy) then
+    Exit;
+  for I := 0 to High(Siblings) do
+    if (Siblings[I].BaseId = ABase.AnalysisId) and (Siblings[I].Window = AWindowOverride) then
+    begin
+      TileCacheAnalysisToken := Siblings[I].Token;
+      Exit(Siblings[I].AnalysisObj);
+    end;
+  { Not cached yet -> build a lazy sibling with the override window (75% overlap for a
+    dense enough frame grid). Decode is cached (SF11.7), so this is cheap. }
+  Config := ABase.Config;
+  Config.WindowSize := AWindowOverride;
+  Config.HopSize := AWindowOverride div 4;
+  if Config.HopSize < 1 then Config.HopSize := 1;
+  Sib := TFftwAnalysis.Create(Config);
+  Inc(TileCacheAnalysisToken);
+  SetLength(Siblings, Length(Siblings) + 1);
+  Siblings[High(Siblings)].BaseId := ABase.AnalysisId;
+  Siblings[High(Siblings)].Window := AWindowOverride;
+  Siblings[High(Siblings)].AnalysisObj := Sib;
+  Siblings[High(Siblings)].Token := TileCacheAnalysisToken;
+  Result := Sib;
+end;
+
+{ Free every sibling built for a base analysis id (called when the base closes). }
+procedure FreeSiblingsFor(const ABaseId: string);
+var
+  I, J: Integer;
+begin
+  I := 0;
+  while I <= High(Siblings) do
+  begin
+    if Siblings[I].BaseId = ABaseId then
+    begin
+      Siblings[I].AnalysisObj.Free;
+      for J := I to High(Siblings) - 1 do
+        Siblings[J] := Siblings[J + 1];
+      SetLength(Siblings, Length(Siblings) - 1);
+    end
+    else
+      Inc(I);
+  end;
 end;
 
 function ClampFrameIndex(AAnalysis: TFftwAnalysis; AFrameIndex: Integer): Integer;
@@ -1434,17 +1510,25 @@ var
   TimeStartSec: Double;
   TimeEndSec: Double;
   FrameEnd: Integer;
+  WindowOverride: Integer;
+  Target: TFftwAnalysis;
 begin
   AnalysisId := JsonString(AObj, 'analysisId', '');
   EnsureCurrent(AnalysisId, 'get-tile');
+  { SF17.4 (variant C): an optional per-tile windowOverride routes this tile to a lazy
+    sibling analysis with that window (only the visible columns are computed -- no
+    whole-track reconfigure). ResolveTileAnalysis returns Current unchanged when it does
+    not apply, and switches the tile-cache token when a sibling is selected. }
+  WindowOverride := JsonInteger(AObj, 'windowOverride', 0);
+  Target := ResolveTileAnalysis(Current, WindowOverride);
   { Additive time-range addressing: (timeStartSec, timeEndSec) -> full-res frames
     via the analysis frame times. Falls back to (frameStart, frameCount). }
   if JsonHas(AObj, 'timeStartSec') or JsonHas(AObj, 'timeEndSec') then
   begin
     TimeStartSec := JsonFloatValue(AObj, 'timeStartSec', 0.0);
-    TimeEndSec := JsonFloatValue(AObj, 'timeEndSec', Current.DurationSec);
-    FrameStart := Current.FrameIndexAtTime(TimeStartSec);
-    FrameEnd := Current.FrameIndexAtTime(TimeEndSec);
+    TimeEndSec := JsonFloatValue(AObj, 'timeEndSec', Target.DurationSec);
+    FrameStart := Target.FrameIndexAtTime(TimeStartSec);
+    FrameEnd := Target.FrameIndexAtTime(TimeEndSec);
     if FrameEnd < FrameStart then
     begin
       FrameCount := FrameStart;
@@ -1465,17 +1549,17 @@ begin
   else
     BinStart := -1;
   if JsonHas(AObj, 'binCount') then
-    BinCount := JsonInteger(AObj, 'binCount', Current.SpectrumSize)
+    BinCount := JsonInteger(AObj, 'binCount', Target.SpectrumSize)
   else
     BinCount := 0;
   if JsonHas(AObj, 'viewBinCount') then
     DisplayBinCount := JsonInteger(AObj, 'viewBinCount', 0)
   else
     DisplayBinCount := 0;
-  Current.GetTileBounds(FrameStart, FrameCount, BinStart, BinCount);
+  Target.GetTileBounds(FrameStart, FrameCount, BinStart, BinCount);
   if DisplayBinCount <= 0 then
     DisplayBinCount := BinCount;
-  WriteTileResponse(Current, FrameStart, FrameCount, BinStart, BinCount, DisplayBinCount,
+  WriteTileResponse(Target, FrameStart, FrameCount, BinStart, BinCount, DisplayBinCount,
     UseConfiguredRange, Zoom);
 end;
 
