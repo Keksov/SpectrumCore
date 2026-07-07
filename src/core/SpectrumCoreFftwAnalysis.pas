@@ -22,6 +22,9 @@ uses
   SysUtils, SpectrumCoreAnalysisConfig;
 
 type
+  { SF24.1: dynamic Single array for waveform peaks. }
+  TFftwSingleArray = array of Single;
+
   TFftwPointQuery = record
     FrameIndex: Integer;
     BinIndex: Integer;
@@ -141,6 +144,11 @@ type
     function PointQuery(ATimeSec, AFrequencyHz: Single): TFftwPointQuery;
     function AreaQuery(ATimeStartSec, ATimeEndSec,
       AFreqStartHz, AFreqEndHz: Single): TFftwAreaQuery;
+    { SF24.1: waveform peaks — min/max envelope + RMS per bucket over [AStartSample,
+      AEndSample) split into ABuckets equal spans, from the raw decoded channel samples
+      (lazy modes only). Fills AMin/AMax/ARms (length ABuckets); empty on no data. }
+    procedure ComputePeaks(AStartSample, AEndSample: Int64; ABuckets: Integer;
+      out AMin, AMax, ARms: TFftwSingleArray);
     property AnalysisId: string read FAnalysisId;
     property InputPath: string read FInputPath;
     property WindowSize: Integer read FWindowSize;
@@ -1025,6 +1033,57 @@ end;
 function TFftwAnalysis.FrameIndexAtTime(ATimeSec: Single): Integer;
 begin
   Result := FrameIndexFromTime(ATimeSec);
+end;
+
+procedure TFftwAnalysis.ComputePeaks(AStartSample, AEndSample: Int64; ABuckets: Integer;
+  out AMin, AMax, ARms: TFftwSingleArray);
+var
+  b: Integer;
+  i, fromI, toI, cnt, s, e, total: Int64;
+  mn, mx, v: Single;
+  sumSq: Double;
+begin
+  AMin := nil; AMax := nil; ARms := nil;
+  { Peaks come from the raw decoded channel (lazy modes keep FSamples). }
+  if (not FLazy) or (FSamples = nil) or (ABuckets <= 0) then Exit;
+  s := AStartSample;
+  if s < 0 then s := 0;
+  if s > FSampleCount then s := FSampleCount;
+  e := AEndSample;
+  if e < s then e := s;
+  if e > FSampleCount then e := FSampleCount;
+  total := e - s;
+  if total <= 0 then Exit;
+
+  SetLength(AMin, ABuckets);
+  SetLength(AMax, ABuckets);
+  SetLength(ARms, ABuckets);
+  for b := 0 to ABuckets - 1 do
+  begin
+    fromI := s + (Int64(b) * total) div ABuckets;
+    toI := s + (Int64(b + 1) * total) div ABuckets;
+    mn := 1.0e30; mx := -1.0e30; sumSq := 0; cnt := 0;
+    i := fromI;
+    while i < toI do
+    begin
+      v := (FSamples + i)^;
+      if v < mn then mn := v;
+      if v > mx then mx := v;
+      sumSq := sumSq + Double(v) * v;
+      Inc(cnt);
+      Inc(i);
+    end;
+    if cnt = 0 then
+    begin
+      { more buckets than samples -> nearest-sample fallback (fromI < e <= FSampleCount) }
+      v := (FSamples + fromI)^;
+      AMin[b] := v; AMax[b] := v; ARms[b] := Abs(v);
+    end
+    else
+    begin
+      AMin[b] := mn; AMax[b] := mx; ARms[b] := Sqrt(sumSq / cnt);
+    end;
+  end;
 end;
 
 function TFftwAnalysis.BinHz(ABinIndex: Integer): Single;

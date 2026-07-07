@@ -1567,6 +1567,49 @@ begin
     UseConfiguredRange, Zoom);
 end;
 
+{ SF24.1: waveform peaks — min/max envelope + RMS per bucket over a time range, from the
+  raw decoded channel samples. Emitted as a base64 little-endian Float32 blob, interleaved
+  [min, max, rms] per bucket (3*buckets floats). Drives the backend-computed waveform. }
+procedure HandleGetPeaks(AObj: TJSONObject);
+var
+  AnalysisId: string;
+  TimeStartSec, TimeEndSec: Double;
+  Buckets, b: Integer;
+  StartSample, EndSample: Int64;
+  PeakMin, PeakMax, PeakRms: TFftwSingleArray;
+  OutVals: array of Single;
+  RawBytes: AnsiString;
+begin
+  AnalysisId := JsonString(AObj, 'analysisId', '');
+  EnsureCurrent(AnalysisId, 'get-peaks');
+  TimeStartSec := JsonFloatValue(AObj, 'timeStartSec', 0.0);
+  TimeEndSec := JsonFloatValue(AObj, 'timeEndSec', Current.DurationSec);
+  Buckets := JsonInteger(AObj, 'buckets', 0);
+  if Buckets < 1 then Buckets := 1;
+  if Buckets > 100000 then Buckets := 100000;
+
+  StartSample := Round(TimeStartSec * Current.SampleRate);
+  EndSample := Round(TimeEndSec * Current.SampleRate);
+  Current.ComputePeaks(StartSample, EndSample, Buckets, PeakMin, PeakMax, PeakRms);
+
+  Write('{"ok":true,"cmd":"get-peaks"');
+  Write(',"buckets":', Length(PeakMin));
+  Write(',"sampleRate":', Current.SampleRate);
+  Write(',"durationSec":', JsonFloat(Current.DurationSec));
+  SetLength(OutVals, Length(PeakMin) * 3);
+  for b := 0 to Length(PeakMin) - 1 do
+  begin
+    OutVals[b * 3]     := PeakMin[b];
+    OutVals[b * 3 + 1] := PeakMax[b];
+    OutVals[b * 3 + 2] := PeakRms[b];
+  end;
+  RawBytes := '';
+  if Length(OutVals) > 0 then
+    SetString(RawBytes, PAnsiChar(@OutVals[0]), Length(OutVals) * SizeOf(Single));
+  Write(',"peaksB64":"', EncodeStringBase64(RawBytes), '"}');
+  WriteLn;
+end;
+
 { W1: export the current analysis as a binary float32 matrix + JSON manifest via the
   shared SpectrumCoreMatrixWriter -- the same blob the one-shot CLI writes with
   --format binary --scale linear (combined -> single channel), so the worker and
@@ -1704,6 +1747,8 @@ begin
       HandleMdctEditPreview(Obj)
     else if Cmd = 'mdct-edit-preview-range' then
       HandleMdctEditPreviewRange(Obj)
+    else if Cmd = 'get-peaks' then
+      HandleGetPeaks(Obj)
     else if Cmd = 'get-tile' then
       HandleGetTile(Obj)
     else if Cmd = 'export-matrix' then
