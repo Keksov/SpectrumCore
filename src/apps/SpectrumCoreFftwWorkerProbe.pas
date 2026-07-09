@@ -442,6 +442,7 @@ begin
   Write('"');
   Write(',"frameCount":', AAnalysis.FrameCount);
   Write(',"binCount":', AAnalysis.SpectrumSize);
+  Write(',"channelCount":', AAnalysis.Channels);
   Write(',"durationS":', JsonFloat(AAnalysis.DurationSec));
   Write('}');
   WriteLn;
