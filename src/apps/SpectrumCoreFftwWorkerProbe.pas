@@ -21,6 +21,7 @@ uses
   SpectrumCoreViewportCache,
   SpectrumCoreOverview,
   SpectrumCoreTileCache,
+  SpectrumCoreTileDiskCache,
   SpectrumCoreMatrixWriter,
   SpectrumCoreSha256,
   SpectrumCoreBackendCaps,
@@ -532,6 +533,43 @@ begin
 end;
 {$pop}
 
+{ wave-spectrum-cache WC2.2 (WC-D5 REVISED): the disk-cache key for a coarse (display-res) tile.
+  Composes the analysis identity (content + params hash, set at open-analysis) with this tile's
+  geometry (zoom, frame span, display bins, frequency range). Empty content/params hash => no cache. }
+function BuildTileDiskKey(AAnalysis: TFftwAnalysis; AFrameStart, AFrameCount, AZoom,
+  ADisplayBinCount: Integer; ARangeStartHz, ARangeStopHz: Double): string;
+var
+  Fs: TFormatSettings;
+  Geom: string;
+begin
+  Fs := DefaultFormatSettings;
+  Fs.DecimalSeparator := '.';
+  Geom := Format('z%d.fs%d.fc%d.b%d.%s.%s',
+    [AZoom, AFrameStart, AFrameCount, ADisplayBinCount,
+     FloatToStrF(ARangeStartHz, ffFixed, 15, 4, Fs),
+     FloatToStrF(ARangeStopHz, ffFixed, 15, 4, Fs)]);
+  Result := TileBlobKey(AAnalysis.TileContentHash, AAnalysis.TileParamsHash, Geom);
+end;
+
+{ wave-spectrum-cache WC2.2: paramsHash over ONLY the fields that change a stored tile's VALUES —
+  the STFT shape (window/hop/zeroPad/channel/overlap/winFunc) and the value mapping (dataMode/fscale/
+  frequencyGain), mirroring the in-memory viewport-cache Signature. Intensity/colour fields (scale,
+  drange, limit, saturation, gain) are applied later and are deliberately excluded, so changing
+  brightness still reuses the cached STFT blobs. }
+function ComputeAnalysisParamsHash(const AConfig: TSpectrumAnalysisConfig): string;
+var
+  Fs: TFormatSettings;
+  S: AnsiString;
+begin
+  Fs := DefaultFormatSettings;
+  Fs.DecimalSeparator := '.';
+  S := Format('w%d.h%d.z%d.c%d.ov%.6f.wf%d.dm%d.fs%d.fg%.6f',
+    [AConfig.WindowSize, AConfig.HopSize, AConfig.ZeroPaddingFactor, AConfig.ChannelIdx,
+     AConfig.Overlap, Ord(AConfig.WindowFunc), Ord(AConfig.DataMode),
+     Ord(AConfig.FrequencyScale), AConfig.FrequencyGain], Fs);
+  Result := Sha256Hex(S[1], Length(S));
+end;
+
 procedure WriteTileResponse(AAnalysis: TFftwAnalysis;
   AFrameStart, AFrameCount, ABinStart, ABinCount, ADisplayBinCount: Integer;
   AUseConfiguredRange: Boolean; AZoom: Integer);
@@ -555,6 +593,13 @@ var
   CacheKey: Int64;
   CachedVals: TTileFloatArray;
   CacheHit: Boolean;
+  { wave-spectrum-cache WC2.2: persistent coarse-tile disk cache. }
+  CoarseCacheable: Boolean;
+  DiskHit: Boolean;
+  DiskCacheHit: Boolean;
+  TileDiskKey: string;
+  DiskEmit, DiskBins: Integer;
+  DiskVals: TTileBlobArray;
   { SF11.5: bounded-oversample max-pool for the display-res path. }
   KPool: Integer;
   SubStride: Integer;
@@ -594,6 +639,7 @@ begin
   EmitFrames := AFrameCount;
   UsePyramid := False;
   CacheHit := False;
+  DiskCacheHit := False;
 
   if (AZoom > 0) and AAnalysis.IsLazy and
      (AAnalysis.Config.DataMode <> admPitchEAC) then
@@ -605,27 +651,57 @@ begin
       the bucket (sub-stride Factor/K) and take the MAX per display bin, restoring the old
       max-pool's bright/transient-preserving look at a fraction of the cost (JSON emit is
       the floor anyway). Shallow zoom (Factor<=K) computes the whole bucket = full quality. }
-    Factor := 1 shl AZoom;
-    EmitFrames := (AFrameCount + Factor - 1) div Factor;
-    if EmitFrames < 1 then EmitFrames := 1;
 
-    KPool := Factor;
-    if KPool > DISPLAY_RES_MAX_OVERSAMPLE then KPool := DISPLAY_RES_MAX_OVERSAMPLE;
-    if KPool < 1 then KPool := 1;
-    SubStride := Factor div KPool;
-    if SubStride < 1 then SubStride := 1;
+    { wave-spectrum-cache WC2.2 (WC-D5 REVISED): these coarse (display-res) tiles are the ones
+      persisted to disk. Try the disk cache first — on a hit we emit the stored blob with NO STFT,
+      so a re-open across a reload/restart skips the "cold overview" recompute. On a miss compute as
+      before, then persist. An empty TileCacheDir (cache not wired / disabled) skips all of this. }
+    CoarseCacheable := AAnalysis.TileCacheDir <> '';
+    TileDiskKey := '';
+    DiskHit := False;
+    if CoarseCacheable then
+    begin
+      TileDiskKey := BuildTileDiskKey(AAnalysis, AFrameStart, AFrameCount, AZoom,
+        ADisplayBinCount, RangeStartHz, RangeStopHz);
+      if ReadTileBlob(AAnalysis.TileCacheDir, TileDiskKey, DiskEmit, DiskBins, DiskVals) and
+         (DiskBins = ADisplayBinCount) and (DiskEmit > 0) then
+      begin
+        EmitFrames := DiskEmit;
+        SetLength(TileValues, DiskEmit * DiskBins);
+        if Length(TileValues) > 0 then
+          Move(DiskVals[0], TileValues[0], Length(TileValues) * SizeOf(Single));
+        DiskHit := True;
+        DiskCacheHit := True;
+      end;
+    end;
 
-    { Compute KPool decimated sub-frames per column and MAX-POOL the raw magnitude
-      spectra into EmitFrames pooled columns; the per-column frequency interpolation then
-      runs once per output column (not once per sub-frame). }
-    EmitFrames := AAnalysis.EnsureColumnsMaxPooled(AFrameStart, SubStride, EmitFrames, KPool);
-    if EmitFrames < 1 then EmitFrames := 1;
-    SetLength(TileValues, EmitFrames * ADisplayBinCount);
-    try
-      ComputeTileValues(AAnalysis, 0, EmitFrames, ADisplayBinCount,
-        0, 0, 0, BinFrequenciesHz, TileCache.Values, TileValues);
-    finally
-      AAnalysis.ClearRange;
+    if not DiskHit then
+    begin
+      Factor := 1 shl AZoom;
+      EmitFrames := (AFrameCount + Factor - 1) div Factor;
+      if EmitFrames < 1 then EmitFrames := 1;
+
+      KPool := Factor;
+      if KPool > DISPLAY_RES_MAX_OVERSAMPLE then KPool := DISPLAY_RES_MAX_OVERSAMPLE;
+      if KPool < 1 then KPool := 1;
+      SubStride := Factor div KPool;
+      if SubStride < 1 then SubStride := 1;
+
+      { Compute KPool decimated sub-frames per column and MAX-POOL the raw magnitude
+        spectra into EmitFrames pooled columns; the per-column frequency interpolation then
+        runs once per output column (not once per sub-frame). }
+      EmitFrames := AAnalysis.EnsureColumnsMaxPooled(AFrameStart, SubStride, EmitFrames, KPool);
+      if EmitFrames < 1 then EmitFrames := 1;
+      SetLength(TileValues, EmitFrames * ADisplayBinCount);
+      try
+        ComputeTileValues(AAnalysis, 0, EmitFrames, ADisplayBinCount,
+          0, 0, 0, BinFrequenciesHz, TileCache.Values, TileValues);
+      finally
+        AAnalysis.ClearRange;
+      end;
+
+      if CoarseCacheable then
+        WriteTileBlob(AAnalysis.TileCacheDir, TileDiskKey, EmitFrames, ADisplayBinCount, TileValues);
     end;
   end
   else
@@ -694,6 +770,8 @@ begin
     Write(',"zoom":', AZoom);
     Write(',"emittedFrameCount":', EmitFrames);
     Write(',"tileCacheHit":', LowerCase(BoolToStr(CacheHit, True)));
+    { wave-spectrum-cache WC2.2: true when this coarse tile was served from the persistent disk cache. }
+    Write(',"diskTileCacheHit":', LowerCase(BoolToStr(DiskCacheHit, True)));
     if TileResultCache <> nil then
     begin
       Write(',"tileCacheBytes":', TileResultCache.TotalBytes);
@@ -1282,6 +1360,12 @@ begin
     // Keep previously-opened analyses (concurrent stereo L/R); register this one.
     Current := NewAnalysis;
     NewAnalysis := nil;
+    { wave-spectrum-cache WC2.2/WC2.3: wire the persistent coarse-tile disk cache. tileCacheDir +
+      tileContentHash come from the caller (empty tileCacheDir disables it); paramsHash is computed
+      here from the normalized config so it stays authoritative. }
+    Current.TileCacheDir := JsonString(AObj, 'tileCacheDir', '');
+    Current.TileContentHash := JsonString(AObj, 'tileContentHash', '');
+    Current.TileParamsHash := ComputeAnalysisParamsHash(Current.Config);
     if JsonHas(AObj, 'tileCacheBudgetBytes') then
       TileResultBudgetBytes := JsonInteger(AObj, 'tileCacheBudgetBytes', TileResultBudgetBytes);
     Inc(TileCacheAnalysisToken);

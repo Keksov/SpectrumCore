@@ -97,6 +97,11 @@ type
     FRangeStart: Integer;
     FRangeCount: Integer;
     FRangeCapacity: Integer;
+    { wave-spectrum-cache WC2.2/WC2.3: identity for the persistent coarse-tile disk cache. Empty
+      (the default) disables the cache; the worker fills these at open-analysis. }
+    FTileCacheDir: string;
+    FTileContentHash: string;
+    FTileParamsHash: string;
     function ClampInt(AValue, AMin, AMax: Integer): Integer; inline;
     function FrameIndexFromTime(ATimeSec: Single): Integer;
     function BinIndexFromFrequency(AFrequencyHz: Single): Integer;
@@ -165,6 +170,11 @@ type
     { SF11.4: true for lazy magnitude/phase/uphase/pitch modes (EnsureColumns available);
       false for the eager reassignment path. }
     property IsLazy: Boolean read FLazy;
+    { wave-spectrum-cache WC2.2/WC2.3: persistent coarse-tile disk cache identity (set by the worker
+      at open-analysis; empty disables caching). }
+    property TileCacheDir: string read FTileCacheDir write FTileCacheDir;
+    property TileContentHash: string read FTileContentHash write FTileContentHash;
+    property TileParamsHash: string read FTileParamsHash write FTileParamsHash;
   end;
 
 implementation
