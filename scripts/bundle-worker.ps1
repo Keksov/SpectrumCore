@@ -59,6 +59,32 @@ $manifest = [ordered]@{
   files          = $manifestFiles
 }
 $manifestPath = Join-Path $DestDir 'manifest.json'
-($manifest | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $manifestPath -Encoding utf8
+# The manifest is the one COMMITTED part of this sync, so its formatting has to be stable: raw
+# ConvertTo-Json emits a BOM, 4-space indent and doubled spaces after colons, which rewrites every
+# line of the committed file on each run and buries the one line that actually changed (the hash).
+# Normalize to the committed convention — no BOM, 2-space indent, CRLF.
+# Written out by hand rather than via ConvertTo-Json: its layout varies by PowerShell version (BOM,
+# 4-space indent, extra padding inside arrays), which rewrote every line of the committed file on
+# each run and buried the one line that actually changed. The shape here is fixed and small.
+$esc = { param($s) ($s -replace '\\', '\\' -replace '"', '\"') }
+$lines = @('{')
+$lines += '  "schemaVersion": {0},' -f $manifest.schemaVersion
+$lines += '  "platform": "{0}",' -f (& $esc $manifest.platform)
+$lines += '  "workerProtocol": {0},' -f $manifest.workerProtocol
+$lines += '  "generatedAtUtc": "{0}",' -f $manifest.generatedAtUtc
+$lines += '  "sourceDir": "{0}",' -f (& $esc $manifest.sourceDir)
+$lines += '  "files": ['
+for ($i = 0; $i -lt $manifestFiles.Count; $i++) {
+  $entry = $manifestFiles[$i]
+  $lines += '    {'
+  $lines += '      "name": "{0}",' -f (& $esc $entry.name)
+  $lines += '      "bytes": {0},' -f $entry.bytes
+  $lines += '      "sha256": "{0}"' -f $entry.sha256
+  $lines += if ($i -lt $manifestFiles.Count - 1) { '    },' } else { '    }' }
+}
+$lines += '  ]'
+$lines += '}'
+$json = $lines -join "`r`n"
+[System.IO.File]::WriteAllText($manifestPath, $json + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host ("Wrote manifest: {0}" -f $manifestPath)
 Write-Host 'Done. The server resolver will now find the bundled worker (no ENV / dev checkout needed).'
