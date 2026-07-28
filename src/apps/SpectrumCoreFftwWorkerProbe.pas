@@ -1787,6 +1787,77 @@ begin
   WriteCloseResponse(AnalysisId);
 end;
 
+{ incremental-resynth IR8.1: overwrite a stretch of an OPEN analysis's decoded samples from a
+  separately rendered file, instead of re-decoding the whole source.
+
+  This is the worker half of "the graph goes ahead of the WAV": after an edit the host renders only
+  the changed range (Gnaural --range, byte-identical to that slice of a full render, so the seams
+  carry no phase discontinuity) and patches it in here. The analysisId, and therefore every tile the
+  client already holds, survives.
+
+  The SF17.4 override siblings decode the same input with a different window, so they are patched
+  too — otherwise sharp (high-zoom) tiles would keep showing the pre-edit audio. }
+procedure HandlePatchAnalysis(AObj: TJSONObject);
+var
+  AnalysisId: string;
+  PatchPath: string;
+  ContentHash: string;
+  StartSample: Int64;
+  Written: Int64;
+  Patched: Integer;
+  I: Integer;
+  Base: TFftwAnalysis;
+begin
+  AnalysisId := JsonString(AObj, 'analysisId', '');
+  EnsureCurrent(AnalysisId, 'patch-analysis');
+  Base := Current;
+  AnalysisId := Base.AnalysisId;
+
+  PatchPath := JsonString(AObj, 'input', '');
+  if PatchPath = '' then
+    raise Exception.Create('patch-analysis: input is required');
+  if not FileExists(PatchPath) then
+    raise Exception.CreateFmt('patch-analysis: input not found: %s', [PatchPath]);
+
+  { Accept the offset in samples or in seconds; the host thinks in the frame grid it snapped the
+    render window to, so samples are the primary form. }
+  if JsonValue(AObj, 'startSample') <> nil then
+    StartSample := Round(JsonFloatValue(AObj, 'startSample', 0))
+  else
+    StartSample := Round(JsonFloatValue(AObj, 'startSec', 0) * Base.SampleRate);
+
+  Written := Base.PatchSamples(PatchPath, StartSample);
+  Patched := 1;
+  for I := 0 to High(Siblings) do
+    if Siblings[I].BaseId = AnalysisId then
+    begin
+      Siblings[I].AnalysisObj.PatchSamples(PatchPath, StartSample);
+      Inc(Patched);
+    end;
+
+  { The persistent coarse-tile cache is keyed by content hash, so handing over the NEW hash retires
+    every stale entry at once — no scan, no deletion. The in-memory tile cache has no such key and
+    is dropped wholesale; recomputing it is what the client is asking for anyway. }
+  ContentHash := JsonString(AObj, 'tileContentHash', '');
+  if ContentHash <> '' then
+  begin
+    Base.TileContentHash := ContentHash;
+    for I := 0 to High(Siblings) do
+      if Siblings[I].BaseId = AnalysisId then
+        Siblings[I].AnalysisObj.TileContentHash := ContentHash;
+  end;
+  ResetTileCacheState;
+
+  Write('{"ok":true,"cmd":"patch-analysis"');
+  Write(',"analysisId":"', EscapeJson(AnalysisId), '"');
+  Write(',"startSample":', StartSample);
+  Write(',"sampleCount":', Written);
+  Write(',"analysesPatched":', Patched);
+  Write('}');
+  WriteLn;
+  Flush(Output);
+end;
+
 procedure HandlePing;
 begin
   WriteLn('{"ok":true,"cmd":"ping"}');
@@ -1838,6 +1909,8 @@ begin
       HandleGetTile(Obj)
     else if Cmd = 'export-matrix' then
       HandleExportMatrix(Obj)
+    else if Cmd = 'patch-analysis' then
+      HandlePatchAnalysis(Obj)
     else if Cmd = 'close-analysis' then
       HandleCloseAnalysis(Obj)
     else if Cmd = 'ping' then

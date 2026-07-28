@@ -154,6 +154,18 @@ type
       (lazy modes only). Fills AMin/AMax/ARms (length ABuckets); empty on no data. }
     procedure ComputePeaks(AStartSample, AEndSample: Int64; ABuckets: Integer;
       out AMin, AMax, ARms: TFftwSingleArray);
+    { incremental-resynth IR8.1: overwrite [ADestStartSample, +patch length) of the decoded
+      channel with the channel of APatchPath, and drop the transient computed range so the
+      next EnsureRange recomputes from the new samples.
+
+      This is what lets a Save update the graph without re-decoding the whole file: the caller
+      synthesizes only the edited stretch and hands it here. Correctness rests on that stretch
+      being byte-identical to the same slice of a full render (Gnaural's --range guarantees it),
+      so there is no phase discontinuity at the seams and the STFT frames spanning them stay
+      valid. Lazy modes only — the eager reassignment path has no FSamples to patch.
+
+      Returns the number of samples written. }
+    function PatchSamples(const APatchPath: string; ADestStartSample: Int64): Int64;
     property AnalysisId: string read FAnalysisId;
     property InputPath: string read FInputPath;
     property WindowSize: Integer read FWindowSize;
@@ -830,6 +842,52 @@ begin
   end;
   SetLength(FFrameTimes, 0);
   inherited Destroy;
+end;
+
+function TFftwAnalysis.PatchSamples(const APatchPath: string;
+  ADestStartSample: Int64): Int64;
+var
+  PatchInfo: TWavInfo;
+  PatchSampleCount: Int64;
+  PatchBuf: PSingle;
+begin
+  Result := 0;
+  if not FLazy then
+    raise Exception.Create('patch-analysis: this analysis keeps no samples (eager mode)');
+  if FSamples = nil then
+    raise Exception.Create('patch-analysis: analysis has no decoded samples');
+  if ADestStartSample < 0 then
+    raise Exception.Create('patch-analysis: destination start must be >= 0');
+
+  PatchBuf := AudioLoadChannel(APatchPath, FChannelIdx, PatchInfo, PatchSampleCount);
+  if PatchBuf = nil then
+    raise Exception.Create('patch-analysis: failed to load the patch audio');
+  try
+    { A patch rendered with different settings would splice foreign audio into the middle of
+      the file and be visible as a discontinuity rather than as an error. Refuse instead. }
+    if PatchInfo.SampleRate <> FSampleRate then
+      raise Exception.CreateFmt(
+        'patch-analysis: sample rate %d does not match the analysis (%d)',
+        [PatchInfo.SampleRate, FSampleRate]);
+    if PatchInfo.Channels <> FChannels then
+      raise Exception.CreateFmt(
+        'patch-analysis: channel count %d does not match the analysis (%d)',
+        [PatchInfo.Channels, FChannels]);
+    if ADestStartSample + PatchSampleCount > FSampleCount then
+      raise Exception.CreateFmt(
+        'patch-analysis: patch [%d, %d) does not fit the analysis (%d samples)',
+        [ADestStartSample, ADestStartSample + PatchSampleCount, FSampleCount]);
+
+    if PatchSampleCount > 0 then
+      Move(PatchBuf^, (FSamples + ADestStartSample)^,
+        PatchSampleCount * SizeOf(Single));
+    Result := PatchSampleCount;
+  finally
+    FreeMem(PatchBuf);
+  end;
+
+  { Whatever was computed from the old samples is now wrong; the next EnsureRange rebuilds it. }
+  ClearRange;
 end;
 
 procedure TFftwAnalysis.ClearRange;
