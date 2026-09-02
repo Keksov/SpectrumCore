@@ -227,6 +227,23 @@ function Invoke-UnitSuite {
         if ($LASTEXITCODE -ne 0) { $fail.Add("audio-reader test failed (exit $LASTEXITCODE)") }
     }
 
+    # BM1.2 (F-0052): frequency-axis mapping lock — every Hz->bin mapping must invert
+    # BinHz (bin spacing = sampleRate/FftLength, not /windowSize) at zeroPad 1/2/4.
+    $total++
+    $bmExe = Join-Path $BuildDir 'SpectrumCoreBinMappingTests.exe'
+    $bmFx = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
+    & (Join-Path $ScriptDir 'build_bin_mapping_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        $fail.Add("bin-mapping test build failed (exit $LASTEXITCODE)")
+    } elseif (-not (Test-Path -LiteralPath $bmExe)) {
+        $fail.Add('bin-mapping test exe not produced')
+    } elseif (-not (Test-Path -LiteralPath $bmFx)) {
+        $fail.Add('bin-mapping test fixture missing')
+    } else {
+        & $bmExe (Resolve-Path -LiteralPath $bmFx).Path 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { $fail.Add("bin-mapping tests reported failures (exit $LASTEXITCODE)") }
+    }
+
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'unit' $status ($total - $fail.Count) $total $fail $null)
 }
