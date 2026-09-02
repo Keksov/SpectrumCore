@@ -41,6 +41,8 @@ var
   i, bestI: Integer;
   bestV, m: Double;
 begin
+  { F-0054: the analysis is lazy — the frame must be ensured before MagnitudeAt. }
+  A.EnsureRange(AFrame, 1);
   bestI := 0; bestV := -1.0;
   for i := 0 to A.SpectrumSize - 1 do
   begin
@@ -115,6 +117,11 @@ begin
   Cfg.WindowSize := 1024;
   Cfg.HopSize := 512;
   Cfg.ChannelIdx := 0;
+  { F-0054: the batch analysis is lazy (Opt C) and allocates phase buffers only for
+    the phase display modes, while this test compares magnitude AND both phase views
+    against the streaming path (which always computes them). Ask for phases here;
+    magnitudes are computed identically in every data mode. }
+  Cfg.DataMode := admPhase;
 
   { streamonly: process a (possibly very long) file with the streaming path alone,
     holding only O(window+bins) regardless of duration. Used for the memory probe. }
@@ -140,6 +147,11 @@ begin
   try
     Batch := TFftwAnalysis.Create(Cfg);
     Stream := TStreamingStft.Create(Cfg);
+
+    { F-0054: MagnitudeAt/PhaseAt read the lazily-computed range buffer, which is
+      valid only after an explicit EnsureRange (and PointQuery/AreaQuery clear it
+      on exit). The loop below reads every frame, so ensure the whole file. }
+    Batch.EnsureRange(0, Batch.FrameCount);
 
     Check(Stream.FrameCount = Batch.FrameCount, 'frame count match');
     Check(Stream.SpectrumSize = Batch.SpectrumSize, 'spectrum size match');
