@@ -392,13 +392,14 @@ function TFftwAnalysis.BinIndexFromFrequency(AFrequencyHz: Single): Integer;
 var
   Approx: Double;
 begin
-  Approx := AFrequencyHz / (FSampleRate / FWindowSize);
+  { Bin spacing is SampleRate/FftLength (zero-padding included) — the inverse of BinHz. }
+  Approx := AFrequencyHz / (FSampleRate / FFftLength);
   Result := ClampInt(Round(Approx), 0, FSpectrumSize - 1);
 end;
 
 function TFftwAnalysis.ClampedBinPositionFromFrequency(AFrequencyHz: Single): Double;
 begin
-  Result := AFrequencyHz / (FSampleRate / FWindowSize);
+  Result := AFrequencyHz / (FSampleRate / FFftLength);
   if Result < 0.0 then
     Result := 0.0
   else if Result > (FSpectrumSize - 1) then
@@ -530,7 +531,7 @@ begin
   ABinStart := 0;
   ABinCount := FSpectrumSize;
   ApplyConfiguredFrequencyBounds(FConfig, FSampleRate, FSpectrumSize,
-    FWindowSize, ABinStart, ABinCount);
+    FFftLength, ABinStart, ABinCount);
 end;
 
 constructor TFftwAnalysis.Create(const AConfig: TSpectrumAnalysisConfig);
