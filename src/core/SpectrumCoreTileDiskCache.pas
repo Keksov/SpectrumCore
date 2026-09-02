@@ -50,7 +50,10 @@ uses
 
 const
   BLOB_MAGIC: array[0..3] of AnsiChar = ('S', 'T', 'B', '1');
-  BLOB_VERSION: LongWord = 1; { typed const so it is addressable for WriteBuffer }
+  { v2: BM2.3 (F-0052) — the frequency axis of every cached tile moved (Hz->bin used
+    windowSize instead of fftLength), and the blob key carries no code version, so
+    v1 blobs would replay the shifted axis forever. Bump to force a recompute. }
+  BLOB_VERSION: LongWord = 2; { typed const so it is addressable for WriteBuffer }
   BLOB_EXT = '.tileblob';
   MAX_KEY_BYTES = 1024 * 1024;
 
@@ -86,8 +89,9 @@ begin
     Exit;
 
   FinalPath := IncludeTrailingPathDelimiter(ACacheDir) + TileBlobFileName(AKey);
-  if FileExists(FinalPath) then
-    Exit(True); { content-addressed: already cached }
+  { No "exists => already cached" fast path: the worker calls this only after a read
+    miss, and a miss with the file present means the blob is stale (BLOB_VERSION bump,
+    bad magic, truncation) — it must be replaced, or the cache misses forever (BM2.3). }
 
   try
     if not ForceDirectories(ACacheDir) then
@@ -111,13 +115,18 @@ begin
       Fs.Free;
     end;
 
-    if FileExists(FinalPath) then
-      DeleteFile(TempPath) { a concurrent writer won the race }
-    else if not RenameFile(TempPath, FinalPath) then
+    { Replace: drop the stale file (if any), then move the fresh one in. A concurrent
+      writer can race us here, but both write the same bytes for the same key+version,
+      so losing the race and keeping the winner's file is fine. }
+    if FileExists(FinalPath) and (not DeleteFile(FinalPath)) then
     begin
       DeleteFile(TempPath);
-      if not FileExists(FinalPath) then
-        Exit(False);
+      Exit(False);
+    end;
+    if not RenameFile(TempPath, FinalPath) then
+    begin
+      DeleteFile(TempPath);
+      Exit(FileExists(FinalPath));
     end;
     Result := True;
   except
