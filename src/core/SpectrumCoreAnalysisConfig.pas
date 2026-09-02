@@ -125,7 +125,7 @@ function EffectiveStartFrequencyHz(const AConfig: TSpectrumAnalysisConfig): Doub
 function EffectiveStopFrequencyHz(const AConfig: TSpectrumAnalysisConfig;
   ASampleRate: LongWord): Double;
 function FrequencyGainDbOffset(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz: Single): Single;
 function RawMagnitudeToDb(AMagnitude: Single; AFloorDb: Single): Single;
 function MagnitudeToConfiguredDb(const AConfig: TSpectrumAnalysisConfig;
   AMagnitude: Single): Single;
@@ -134,9 +134,9 @@ function MagnitudeToConfiguredNormalized(const AConfig: TSpectrumAnalysisConfig;
 function MagnitudeToConfiguredScaled(const AConfig: TSpectrumAnalysisConfig;
   AMagnitude: Single): Single;
 function MagnitudeToConfiguredDisplayDb(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz, AMagnitude: Single): Single;
 function MagnitudeToConfiguredDisplayNormalized(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz, AMagnitude: Single): Single;
 
 implementation
 
@@ -736,15 +736,15 @@ begin
 end;
 
 function FrequencyGainDbOffset(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz: Single): Single;
 var
   HzPerBin: Double;
   SafeFrequencyHz: Double;
 begin
-  if (AConfig.FrequencyGain = 0.0) or (ASampleRate = 0) or (AWindowSize <= 0) then
+  if (AConfig.FrequencyGain = 0.0) or (ASampleRate = 0) or (AFftLength <= 0) then
     Exit(0.0);
 
-  HzPerBin := ASampleRate / AWindowSize;
+  HzPerBin := ASampleRate / AFftLength;
   SafeFrequencyHz := Max(AFrequencyHz, HzPerBin);
   Result := AConfig.FrequencyGain * Log10(SafeFrequencyHz / 1000.0);
 end;
@@ -761,13 +761,13 @@ begin
 end;
 
 function MagnitudeToConfiguredDisplayDb(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz, AMagnitude: Single): Single;
 var
   LowerDb: Single;
 begin
   LowerDb := AConfig.LimitDb - AConfig.DynamicRangeDb;
   Result := RawMagnitudeToDb(AMagnitude * AConfig.Gain, LowerDb);
-  Result := Result + FrequencyGainDbOffset(AConfig, ASampleRate, AWindowSize,
+  Result := Result + FrequencyGainDbOffset(AConfig, ASampleRate, AFftLength,
     AFrequencyHz);
   if Result < LowerDb then
     Result := LowerDb;
@@ -828,12 +828,12 @@ begin
 end;
 
 function MagnitudeToConfiguredDisplayNormalized(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; AWindowSize: Integer; AFrequencyHz, AMagnitude: Single): Single;
+  ASampleRate: LongWord; AFftLength: Integer; AFrequencyHz, AMagnitude: Single): Single;
 var
   LowerDb: Single;
 begin
   LowerDb := AConfig.LimitDb - AConfig.DynamicRangeDb;
-  Result := (MagnitudeToConfiguredDisplayDb(AConfig, ASampleRate, AWindowSize,
+  Result := (MagnitudeToConfiguredDisplayDb(AConfig, ASampleRate, AFftLength,
     AFrequencyHz, AMagnitude) - LowerDb) / AConfig.DynamicRangeDb;
   if Result < 0.0 then
     Result := 0.0;

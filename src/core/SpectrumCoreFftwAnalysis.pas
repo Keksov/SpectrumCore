@@ -1280,9 +1280,9 @@ begin
   Result.Magnitude := MagnitudeAt(Result.FrameIndex, Result.BinIndex);
   Result.Db := RawMagnitudeToDb(Result.Magnitude, -120.0);
   Result.DisplayDb := MagnitudeToConfiguredDisplayDb(FConfig, FSampleRate,
-    FWindowSize, Result.BinHz, Result.Magnitude);
+    FFftLength, Result.BinHz, Result.Magnitude);
   Result.Normalized := MagnitudeToConfiguredDisplayNormalized(FConfig,
-    FSampleRate, FWindowSize, Result.BinHz, Result.Magnitude);
+    FSampleRate, FFftLength, Result.BinHz, Result.Magnitude);
   Result.Scaled := MagnitudeToConfiguredScaled(FConfig, Result.Magnitude);
   Result.Phase := PhaseAt(Result.FrameIndex, Result.BinIndex);
   Result.UnwrappedPhase := UnwrappedPhaseAt(Result.FrameIndex, Result.BinIndex);
@@ -1325,7 +1325,7 @@ begin
   Result.MaxMagnitude := 0.0;
   Result.MaxDb := -120.0;
   Result.PeakDisplayDb := MagnitudeToConfiguredDisplayDb(FConfig, FSampleRate,
-    FWindowSize, Result.PeakFreqHz, 0.0);
+    FFftLength, Result.PeakFreqHz, 0.0);
   Result.PeakNormalized := 0.0;
   Result.PeakPhase := PhaseAt(Result.FrameStart, Result.BinStart);
   Result.PeakUnwrappedPhase := UnwrappedPhaseAt(Result.FrameStart, Result.BinStart);
@@ -1367,9 +1367,9 @@ begin
         Result.PeakTimeSec := FrameTime(FrameIdx);
         Result.PeakFreqHz := BinHz(BinIdx);
         Result.PeakDisplayDb := MagnitudeToConfiguredDisplayDb(FConfig,
-          FSampleRate, FWindowSize, Result.PeakFreqHz, Mag);
+          FSampleRate, FFftLength, Result.PeakFreqHz, Mag);
         Result.PeakNormalized := MagnitudeToConfiguredDisplayNormalized(FConfig,
-          FSampleRate, FWindowSize, Result.PeakFreqHz, Mag);
+          FSampleRate, FFftLength, Result.PeakFreqHz, Mag);
         Result.PeakPhase := PhaseAt(FrameIdx, BinIdx);
         Result.PeakUnwrappedPhase := UnwrappedPhaseAt(FrameIdx, BinIdx);
       end;
