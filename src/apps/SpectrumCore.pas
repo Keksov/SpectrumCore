@@ -472,6 +472,10 @@ var
   BinIdx: Integer;
   Mag: Single;
 begin
+  { F-0055: magnitude/phase views are computed lazily per range (Opt C) — ensure this
+    frame before the interpolated reads below. Pitch/reassignment stores are eager. }
+  if not (ACfg.DataMode in [admReassignment, admPitchEAC]) then
+    AAnalysis.EnsureRange(AFrameIdx, 1);
   for BinIdx := 0 to ABinCount - 1 do
   begin
     if ACfg.DataMode in [admPhase, admUnwrappedPhase] then
