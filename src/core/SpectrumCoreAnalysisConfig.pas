@@ -112,8 +112,11 @@ function ParseAnalysisChannelMode(const AValue: string): TAnalysisChannelMode;
 
 procedure BuildAnalysisWindowLut(AWindowFunc: TAnalysisWindowFunc;
   AWindowSize: Integer; var AWindow: array of Single);
+{ AFftLength is the FFT length (window * zeroPaddingFactor) — bin spacing is
+  sampleRate/fftLength. Passing the window size here shifts the view by the
+  zero-padding factor (F-0052). }
 procedure ApplyConfiguredFrequencyBounds(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; ASpectrumSize, AWindowSize: Integer;
+  ASampleRate: LongWord; ASpectrumSize, AFftLength: Integer;
   var ABinStart, ABinCount: Integer);
 function ProjectedFrequencyHz(const AConfig: TSpectrumAnalysisConfig;
   ARangeStartHz, ARangeStopHz: Double; ADisplayIndex, ADisplayCount: Integer): Double;
@@ -663,7 +666,7 @@ begin
 end;
 
 procedure ApplyConfiguredFrequencyBounds(const AConfig: TSpectrumAnalysisConfig;
-  ASampleRate: LongWord; ASpectrumSize, AWindowSize: Integer;
+  ASampleRate: LongWord; ASpectrumSize, AFftLength: Integer;
   var ABinStart, ABinCount: Integer);
 var
   HzPerBin: Double;
@@ -673,7 +676,7 @@ var
 begin
   StartHz := EffectiveStartFrequencyHz(AConfig);
   StopHz := EffectiveStopFrequencyHz(AConfig, ASampleRate);
-  HzPerBin := ASampleRate / AWindowSize;
+  HzPerBin := ASampleRate / AFftLength;
 
   ABinStart := EnsureRange(Floor(StartHz / HzPerBin), 0, ASpectrumSize - 1);
   BinEnd := EnsureRange(Ceil(StopHz / HzPerBin), ABinStart, ASpectrumSize - 1);
