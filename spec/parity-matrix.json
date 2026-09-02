@@ -155,6 +155,8 @@
     { "id": "m-chirp-fmel-zpad2", "target": "binary", "fixture": "chirp_20_8000_3s.wav",   "args": ["--window","1024","--hop","512","--fscale","mel","--start","50","--stop","8000","--zero-padding","2"], "golden": "m-chirp-fmel-zpad2.json", "toleranceProfile": "binary-matrix" },
 
     { "id": "m-stereo-separate", "target": "binary", "fixture": "stereo_440_880_1s.wav", "args": ["--window","1024","--hop","512","--mode","separate"], "golden": "m-stereo-separate.json", "toleranceProfile": "binary-matrix" },
-    { "id": "m-sine440-gain2-dr60", "target": "binary", "fixture": "sine440_1s_mono_44k.wav", "args": ["--window","1024","--hop","512","--gain","2","--db-floor","-60"], "golden": "m-sine440-gain2-dr60.json", "toleranceProfile": "binary-matrix" }
+    { "id": "m-sine440-gain2-dr60", "target": "binary", "fixture": "sine440_1s_mono_44k.wav", "args": ["--window","1024","--hop","512","--gain","2","--db-floor","-60"], "golden": "m-sine440-gain2-dr60.json", "toleranceProfile": "binary-matrix" },
+
+    { "id": "sine440-oneshot-zpad2-peak", "target": "oneshot", "fixture": "sine440_1s_mono_44k.wav", "args": ["--window","2048","--hop","2048","--zero-padding","2","--start","100","--stop","1000","--scale","db"], "format": "jsonl", "golden": "sine440-oneshot-zpad2-peak.jsonl", "toleranceProfile": "jsonl-db", "note": "BM3.2 (F-0052, BM-D6 layer 2): the 440 Hz tone at zeroPaddingFactor 2 must peak at the ~440 Hz bins of the emitted view. Regressing Hz->bin to windowSize moves the energy onto the ~880 Hz labels and this golden goes red. Cropped view + window-sized hop keep the golden small." }
   ]
 }
