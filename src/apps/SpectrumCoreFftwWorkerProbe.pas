@@ -795,8 +795,11 @@ begin
     end;
     Write(']');
     { SF11.6: emit the bin matrix as a base64 little-endian Float32 blob (row-major
-      [frame][bin]) instead of per-bin JSON -> no FloatToStrF over the bulk data. The
-      empty "frames" array keeps the field present for older readers. }
+      [frame][bin]) instead of per-bin JSON -> no FloatToStrF over the bulk data.
+      CT-D9: the field "frames" is NOT emitted. It used to be sent as a permanently empty
+      array "for older readers", and that is precisely what let a dead reader survive
+      unnoticed (F-0053: the parity harness indexed frames[0].bins for two releases).
+      An absent field breaks such a reader loudly; an empty one lets it pass in silence. }
     SetLength(OutBins, EmitFrames * ADisplayBinCount);
     for FrameIdx := 0 to EmitFrames - 1 do
       for BinIdx := 0 to ADisplayBinCount - 1 do
@@ -809,7 +812,6 @@ begin
     RawBytes := '';
     if Length(OutBins) > 0 then
       SetString(RawBytes, PAnsiChar(@OutBins[0]), Length(OutBins) * SizeOf(Single));
-    Write(',"frames":[]');
     Write(',"binsB64":"', EncodeStringBase64(RawBytes), '"');
     Write('}');
     WriteLn;
