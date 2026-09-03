@@ -451,7 +451,7 @@ function Invoke-ContractSuite {
             if (($null -eq $m0) -or ($null -eq $h0) -or ($m0.tileCacheHit) -or (-not $h0.tileCacheHit)) {
                 $fail.Add("W3: expected miss-then-hit (hit0=$($m0.tileCacheHit), hit1=$($h0.tileCacheHit))")
             } else { Write-Host '  W3: repeat get-tile -> tileCacheHit true' }
-            $ref0 = @($h0.frames)
+            $mRef0 = Read-TileMatrix $h0 'W3: warm tile' $fail
             # churn distinct ranges to force evictions under the 1024-byte budget (512 B/tile)
             foreach ($fs in 8, 16, 24, 32, 40) { [void](Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = $fs; frameCount = 4; viewBinCount = 32 })) }
             $afterChurn = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 40; frameCount = 4; viewBinCount = 32 })
@@ -465,15 +465,16 @@ function Invoke-ContractSuite {
             if (($null -eq $re0) -or ($re0.tileCacheHit)) {
                 $fail.Add("W3: evicted tile expected miss (hit=$($re0.tileCacheHit))")
             } else {
-                $rf = @($re0.frames); $okEv = ($rf.Count -eq $ref0.Count); $maxd = 0.0
-                for ($fi = 0; $fi -lt $rf.Count -and $okEv; $fi++) {
-                    $a = @($ref0[$fi].bins); $b = @($rf[$fi].bins)
-                    if ($a.Count -ne $b.Count) { $okEv = $false; break }
-                    for ($bi = 0; $bi -lt $a.Count; $bi++) { $d = [math]::Abs([double]$a[$bi] - [double]$b[$bi]); if ($d -gt $maxd) { $maxd = $d } }
+                $mRe0 = Read-TileMatrix $re0 'W3: recomputed tile' $fail
+                if (($null -eq $mRef0) -or ($null -eq $mRe0)) { }
+                elseif (($mRe0.frameCount -ne $mRef0.frameCount) -or ($mRe0.binCount -ne $mRef0.binCount)) {
+                    $fail.Add("W3: recomputed tile shape $($mRe0.frameCount)x$($mRe0.binCount) != original $($mRef0.frameCount)x$($mRef0.binCount)")
+                } else {
+                    $maxd = Get-MaxAbsDiff $mRef0.flat $mRe0.flat
+                    if ($maxd -lt 0) { $fail.Add('W3: recomputed tile shape mismatch') }
+                    elseif ($maxd -gt 1e-6) { $fail.Add("W3: recomputed evicted tile != original (max diff $maxd)") }
+                    else { Write-Host ("  W3: evicted tile recomputed identically ({0} frames x {1} bins compared, max diff {2:e2})" -f $mRe0.frameCount, $mRe0.binCount, $maxd) }
                 }
-                if (-not $okEv) { $fail.Add('W3: recomputed tile shape mismatch') }
-                elseif ($maxd -gt 1e-6) { $fail.Add("W3: recomputed evicted tile != original (max diff $maxd)") }
-                else { Write-Host ("  W3: evicted tile recomputed identically (max diff {0:e2})" -f $maxd) }
             }
 
             # --- W1 cross-check: worker export-matrix blob == one-shot --format binary --scale linear ---
@@ -515,14 +516,14 @@ function Invoke-ContractSuite {
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $rePitch) 'open-analysis' @('frameCount') $fail
             $tPitch = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 1; viewBinCount = 64 })
             $total++
-            if (($null -eq $tPitch) -or (-not $tPitch.ok)) { $fail.Add('B2.2: pitch get-tile error') }
-            else {
-                $pb = @(@($tPitch.frames)[0].bins); $pmax = -1e30; $psum = 0.0
+            $mPitch = Read-TileMatrix $tPitch 'B2.2: pitch tile' $fail
+            if ($null -ne $mPitch) {
+                $pb = $mPitch.rows[0]; $pmax = -1e30; $psum = 0.0
                 foreach ($v in $pb) { $dv = [double]$v; if ($dv -gt $pmax) { $pmax = $dv }; $psum += $dv }
-                $pmean = if ($pb.Count -gt 0) { $psum / $pb.Count } else { 0.0 }
+                $pmean = $psum / $pb.Count
                 if ($pmax -le 0.0) { $fail.Add('B2.2: pitch tile all-zero') }
                 elseif ($pmax -lt (5.0 * $pmean)) { $fail.Add("B2.2: pitch tile no dominant peak (max $pmax, mean $pmean)") }
-                else { Write-Host ("  B2.2: worker data=pitch EAC tile has a dominant peak (max {0:n3} >> mean {1:n3})" -f $pmax, $pmean) }
+                else { Write-Host ("  B2.2: worker data=pitch EAC tile has a dominant peak over {0} bins (max {1:n3} >> mean {2:n3})" -f $pb.Count, $pmax, $pmean) }
             }
 
             # --- B3.2 cross-check: worker zero-padding factor doubles FFT/bin resolution ---
