@@ -296,7 +296,7 @@ function Invoke-ContractSuite {
     # Each block calls Complete-Block once it reaches a verdict; a block that silently stops
     # running (dead reader, commented out, skipped by an early continue) shows up as a
     # declared-but-never-executed failure instead of vanishing into a green "0 of 0".
-    $blocks = New-BlockLedger @('S1.3', 'W2a', 'W2b', 'W3', 'W1', 'B1.2', 'B2.2', 'B3.2', 'B4')
+    $blocks = New-BlockLedger @('S1.3', 'W2a', 'W2b', 'W3', 'W1', 'B1.2', 'B2.2', 'B3.2', 'B4', 'Z2')
     $exe = Join-Path $BuildDir 'SpectrumCoreFftwWorkerProbe.exe'
     $fixture = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
@@ -553,6 +553,109 @@ function Invoke-ContractSuite {
             elseif ([int]$reZp.binCount -ne 2049) { $fail.Add("B3.2: binCount $($reZp.binCount) != 2049 (= 2N-1)") }
             else { Write-Host ("  B3.2: worker zeroPaddingFactor=2 -> fftLength {0}, binCount {1}" -f $reZp.fftLength, $reZp.binCount) }
             Complete-Block $blocks 'B3.2'
+
+            # --- Z2 cross-check (F-0057): the WORKER TILE PATH at zeroPaddingFactor=2 ---
+            #     B3.2 above only reads back metadata, and the one zero-padded value lock in the
+            #     matrix (golden sine440-oneshot-zpad2-peak) is target=oneshot: until this block
+            #     the tile path had no value lock at zpad>1 at all, which is why an axis defect
+            #     of the F-0052 class could live in it. Every other live tile check runs at
+            #     zpad=1, where fftLength == windowSize and dividing by the wrong one has no
+            #     effect at all.
+            $z2Open = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'open-analysis'; analysisId = 'z2'; input = $abs; window = 2048; hop = 512; channel = 0; zeroPaddingFactor = 2 })
+            $total++; Assert-WorkerResponse $z2Open 'Z2 open-analysis' @('sampleRate', 'fftLength', 'binCount', 'frameCount') $fail
+            if (($null -ne $z2Open) -and ($z2Open.ok -eq $true)) {
+                $z2Sr    = [double]$z2Open.sampleRate
+                $z2Fft   = [int]$z2Open.fftLength
+                $z2Bins  = [int]$z2Open.binCount
+                $z2Nyq   = $z2Sr / 2.0
+                $z2Space = $z2Sr / $z2Fft          # Hz per bin AT THIS fftLength (not windowSize)
+                # Acceptance numbers are derived, never written by hand: the axis is carried as
+                # float32, so allow two mantissa steps at the top of the band; the tone may sit
+                # anywhere inside its own bin, so allow one bin spacing around 440 Hz.
+                $z2AxisTol = 2.0 * [math]::Pow(2, -23) * $z2Nyq
+                $z2ToneTol = $z2Space
+
+                # (a) the frequency axis is the zero-padded one: bin i == i * sampleRate / fftLength.
+                #     Dividing by windowSize instead stretches it by exactly zeroPaddingFactor.
+                $total++
+                $z2Tile = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'z2'; frameStart = 0; frameCount = 1 })
+                $mZ2 = Read-TileMatrix $z2Tile 'Z2: zpad2 tile' $fail
+                if ($null -ne $mZ2) {
+                    $z2Freqs = @($z2Tile.binFrequenciesHz)
+                    if ($mZ2.binCount -ne $z2Bins) {
+                        $fail.Add("Z2: tile binCount $($mZ2.binCount) != analysis binCount $z2Bins (the default view must carry the full zero-padded axis)")
+                    } elseif ($z2Freqs.Count -ne $z2Bins) {
+                        $fail.Add("Z2: binFrequenciesHz $($z2Freqs.Count) != $z2Bins")
+                    } else {
+                        $z2MaxAxis = 0.0; $z2WorstBin = -1
+                        for ($i = 0; $i -lt $z2Bins; $i++) {
+                            $d = [math]::Abs([double]$z2Freqs[$i] - ($i * $z2Space))
+                            if ($d -gt $z2MaxAxis) { $z2MaxAxis = $d; $z2WorstBin = $i }
+                        }
+                        if ($z2MaxAxis -gt $z2AxisTol) {
+                            $fail.Add("Z2: tile axis != i*sampleRate/fftLength (worst bin $z2WorstBin : $($z2Freqs[$z2WorstBin]) vs $($z2WorstBin * $z2Space) Hz, delta $z2MaxAxis > tol $z2AxisTol)")
+                        } else {
+                            Write-Host ("  Z2: zpad2 tile axis == i*{0}/{1} = {2:f6} Hz/bin over {3} bins (worst delta {4:e2} Hz <= tol {5:e2})" -f `
+                                $z2Sr, $z2Fft, $z2Space, $z2Bins, $z2MaxAxis, $z2AxisTol)
+                        }
+                    }
+                }
+
+                # (b) the 440 Hz tone peaks at its own frequency ON THE TILE PATH (the golden
+                #     BM3.2 sine440-oneshot-zpad2-peak proves this for the one-shot only).
+                $total++
+                $z2Mid = [int]([int]$z2Open.frameCount / 2)
+                $z2TileM = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'z2'; frameStart = $z2Mid; frameCount = 1 })
+                $mZ2M = Read-TileMatrix $z2TileM 'Z2: zpad2 tone tile' $fail
+                if ($null -ne $mZ2M) {
+                    $z2Row = $mZ2M.rows[0]; $z2FreqsM = @($z2TileM.binFrequenciesHz)
+                    $z2Peak = 0
+                    for ($i = 1; $i -lt $z2Row.Count; $i++) { if ([double]$z2Row[$i] -gt [double]$z2Row[$z2Peak]) { $z2Peak = $i } }
+                    $z2PeakHz = [double]$z2FreqsM[$z2Peak]
+                    $z2Off = [math]::Abs($z2PeakHz - 440.0)
+                    if ($z2Off -gt $z2ToneTol) {
+                        $fail.Add("Z2: zpad2 tile tone peak bin $z2Peak = $z2PeakHz Hz, off 440 by $z2Off > one bin ($z2ToneTol Hz)")
+                    } else {
+                        Write-Host ("  Z2: zpad2 tile tone peaks at bin {0} = {1:f3} Hz (off 440 by {2:f3} Hz <= one bin {3:f3} Hz)" -f `
+                            $z2Peak, $z2PeakHz, $z2Off, $z2ToneTol)
+                    }
+                }
+
+                # (c) tile values == one-shot --zero-padding 2 values, frame by frame.
+                $total++
+                $z2Os = & $osExe --input $abs --window 2048 --hop 512 --scale linear --zero-padding 2 2>$null
+                $z2OsFrames = @{}
+                foreach ($ln in $z2Os) {
+                    if ($ln -match '"type":"frame"') {
+                        $o = $ln | ConvertFrom-Json
+                        $z2OsFrames[[int]$o.frameIndex] = $o.bins
+                    }
+                }
+                if ($z2OsFrames.Count -lt 1) {
+                    $fail.Add('Z2: no one-shot --zero-padding 2 frames parsed')
+                } else {
+                    $z2Cmp = 0; $z2MaxD = 0.0
+                    foreach ($k in @(0, [int]($z2OsFrames.Count / 2), ($z2OsFrames.Count - 1))) {
+                        $t = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'z2'; frameStart = $k; frameCount = 1 })
+                        $m = Read-TileMatrix $t "Z2: zpad2 frame ${k}" $fail
+                        if ($null -eq $m) { continue }
+                        $ob = @($z2OsFrames[$k])
+                        $d = Get-MaxAbsDiff $m.rows[0] $ob
+                        if ($d -lt 0) { $fail.Add("Z2 frame ${k}: bin count $($m.binCount) vs one-shot $($ob.Count)"); continue }
+                        $z2Cmp += $m.binCount
+                        if ($d -gt $z2MaxD) { $z2MaxD = $d }
+                    }
+                    if ($z2Cmp -eq 0) {
+                        $fail.Add('Z2: no zpad2 frame was compared against the one-shot')
+                    } elseif ($z2MaxD -gt 1e-4) {
+                        $fail.Add("Z2: worker tile vs one-shot --zero-padding 2 max diff $z2MaxD > 1e-4")
+                    } else {
+                        Write-Host ("  Z2: zpad2 worker tiles == one-shot --zero-padding 2 (3 frames, {0} bins compared, max diff {1:e2})" -f $z2Cmp, $z2MaxD)
+                    }
+                }
+                Complete-Block $blocks 'Z2'
+                $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'close-analysis'; analysisId = 'z2' })) 'Z2 close-analysis' @('analysisId') $fail
+            }
 
             # --- B4 (WA3.1): non-WAV input formats decode in the worker (flac/mp3/opus) ---
             foreach ($fmt in @(@{ ext = 'flac' }, @{ ext = 'mp3' }, @{ ext = 'opus' })) {
