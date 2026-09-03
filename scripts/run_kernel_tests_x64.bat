@@ -11,7 +11,7 @@ set "NATIVE_LINK_DEFINE="
 set "OUTPUT_DIR=%~dp0..\build\win64"
 set "DCU_DIR=%~dp0..\build\win64\dcu"
 set "CFG_FILE=%~dp0fpc-x64.cfg"
-set "TEST_SOURCE=%~dp0tests\SpectrumCoreKernelTests.pas"
+set "TEST_SOURCE=%~dp0..\tests\kernel\SpectrumCoreKernelTests.pas"
 
 if defined MSYS2_ROOT_OVERRIDE (
     set "MSYS2_ROOT=%MSYS2_ROOT_OVERRIDE%"
@@ -91,7 +91,7 @@ if not exist "%OUTPUT_DIR%" mkdir "%OUTPUT_DIR%"
 if not exist "%DCU_DIR%" mkdir "%DCU_DIR%"
 
 echo Using FPC: %FPC%
-"%FPC%" -n @fpc-x64.cfg %NATIVE_LINK_DEFINE% -FU"%DCU_DIR%" -FE"%OUTPUT_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%AVTX_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" tests\SpectrumCoreKernelTests.pas
+"%FPC%" -n @fpc-x64.cfg %NATIVE_LINK_DEFINE% -FU"%DCU_DIR%" -FE"%OUTPUT_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%AVTX_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" "%TEST_SOURCE%"
 if %ERRORLEVEL% neq 0 (
     echo TEST BUILD FAILED
     popd
