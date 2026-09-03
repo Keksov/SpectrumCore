@@ -323,7 +323,8 @@ function Invoke-ContractSuite {
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'ping' })) 'ping' @('cmd') $fail
 
             $open = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0 }
-            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $open) 'open-analysis' @('sampleRate','frameCount','binCount','windowSize','scale','saturation','mode') $fail
+            $openR = Invoke-WorkerCmd $proc $open
+            $total++; Assert-WorkerResponse $openR 'open-analysis' @('sampleRate','frameCount','binCount','windowSize','hopSize','scale','saturation','mode') $fail
 
             $pq = [ordered]@{ cmd = 'point-query'; analysisId = 'c1'; timeSec = 0.5; frequencyHz = 440.0 }
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $pq) 'point-query' @('value','magnitude','normalized','scaled','phase','unwrappedPhase','binHz','frameIndex') $fail
@@ -378,40 +379,65 @@ function Invoke-ContractSuite {
             # --- W2 cross-check: time/zoom addressing over the overview pyramid (additive) ---
             $tileF = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 8; viewBinCount = 24 })
             $total++
-            if (($null -eq $tileF) -or (-not $tileF.ok)) { $fail.Add('W2: full-res tile error') }
-            else {
-                $ff = @($tileF.frames)
+            $mF = Read-TileMatrix $tileF 'W2a: full-res tile' $fail
+            if ($null -ne $mF) {
+                # Tiles no longer carry per-frame timeSec (SF11.6), so the time axis is derived from
+                # the worker's own formula frameTime(i) = (i*hop + window div 2) / sampleRate
+                # (SpectrumCoreFftwAnalysis.pas:648) over the parameters the worker itself reported —
+                # no hand-written numbers (CT-D3). The formula is cross-checked against the live
+                # point-query below before it is used to address tiles.
+                $sr  = [double]$openR.sampleRate
+                $win = [int]$openR.windowSize
+                $hop = [int]$openR.hopSize
+                $frameTime = { param([int]$i) ((($i * $hop) + [int][math]::Floor($win / 2)) / $sr) }
+                $total++
+                $t3  = & $frameTime 3
+                $pq3 = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'point-query'; analysisId = 'c1'; timeSec = $t3; frequencyHz = 440.0 })
+                if (($null -eq $pq3) -or (-not $pq3.ok)) {
+                    $fail.Add('W2a: frame-time formula check: point-query error')
+                } elseif ([int]$pq3.frameIndex -ne 3) {
+                    $fail.Add("W2a: frame-time formula: point-query at t=$t3 s -> frameIndex $($pq3.frameIndex) != 3")
+                } elseif ([math]::Abs([double]$pq3.frameTimeSec - $t3) -gt 1e-6) {
+                    $fail.Add("W2a: frame-time formula: worker frameTimeSec $($pq3.frameTimeSec) vs formula $t3 (delta $([math]::Abs([double]$pq3.frameTimeSec - $t3)))")
+                } else {
+                    Write-Host ("  W2a: frame-time formula (i*{0} + {1})/{2} agrees with the worker (frame 3 -> {3:f6} s, point-query frameIndex 3, delta {4:e2})" -f `
+                        $hop, [int][math]::Floor($win / 2), $sr, $t3, [math]::Abs([double]$pq3.frameTimeSec - $t3))
+                }
                 # (a) zoom 0 addressed by the time range covering frames 0..7 == the frame-range tile.
-                $tStart = [double]$ff[0].timeSec; $tEnd = [double]$ff[7].timeSec
+                $total++
+                $tStart = & $frameTime 0; $tEnd = & $frameTime 7
                 $tileT = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; timeStartSec = $tStart; timeEndSec = $tEnd; zoom = 0; viewBinCount = 24 })
-                $tf = @($tileT.frames)
-                if (($null -eq $tileT) -or (-not $tileT.ok) -or ($tf.Count -ne 8)) {
-                    $fail.Add("W2: zoom0-by-time frame count $($tf.Count) != 8")
+                $mT = Read-TileMatrix $tileT 'W2a: zoom0-by-time tile' $fail
+                if ($null -eq $mT) { }
+                elseif ($mT.frameCount -ne 8) {
+                    $fail.Add("W2a: zoom0-by-time frame count $($mT.frameCount) != 8")
                 } else {
                     $okEq = $true; $maxd = 0.0
-                    for ($fi = 0; $fi -lt 8 -and $okEq; $fi++) {
-                        $a = @($ff[$fi].bins); $b = @($tf[$fi].bins)
-                        if ($a.Count -ne $b.Count) { $okEq = $false; break }
-                        for ($bi = 0; $bi -lt $a.Count; $bi++) { $d = [math]::Abs([double]$a[$bi] - [double]$b[$bi]); if ($d -gt $maxd) { $maxd = $d } }
+                    for ($fi = 0; $fi -lt 8; $fi++) {
+                        $d = Get-MaxAbsDiff $mF.rows[$fi] $mT.rows[$fi]
+                        if ($d -lt 0) { $okEq = $false; break }
+                        if ($d -gt $maxd) { $maxd = $d }
                     }
-                    if (-not $okEq) { $fail.Add('W2: zoom0-by-time bin shape mismatch') }
-                    elseif ($maxd -gt 1e-6) { $fail.Add("W2: zoom0-by-time != frame-range (max diff $maxd)") }
-                    else { Write-Host ("  W2: get-tile by time @zoom0 == frame-range tile (8 frames, max diff {0:e2})" -f $maxd) }
+                    if (-not $okEq) { $fail.Add('W2a: zoom0-by-time bin shape mismatch') }
+                    elseif ($maxd -gt 1e-6) { $fail.Add("W2a: zoom0-by-time != frame-range (max diff $maxd)") }
+                    else { Write-Host ("  W2a: get-tile by time [{0:f6}..{1:f6}] s @zoom0 == frame-range tile (8 frames x {2} bins, max diff {3:e2})" -f $tStart, $tEnd, $mT.binCount, $maxd) }
                 }
                 # (b) zoom 1 max-pools adjacent frame pairs -> 4 frames; frame0 == max(full 0, full 1).
                 $total++
                 $tileZ = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 8; zoom = 1; viewBinCount = 24 })
-                $zf = @($tileZ.frames)
-                if (($null -eq $tileZ) -or (-not $tileZ.ok)) { $fail.Add('W2: zoom1 tile error') }
-                elseif (([int]$tileZ.emittedFrameCount -ne 4) -or ($zf.Count -ne 4)) { $fail.Add("W2: zoom1 emittedFrameCount $($tileZ.emittedFrameCount)/$($zf.Count) != 4") }
+                $mZ = Read-TileMatrix $tileZ 'W2b: zoom1 tile' $fail
+                if ($null -eq $mZ) { }
+                elseif ($mZ.frameCount -ne 4) { $fail.Add("W2b: zoom1 emittedFrameCount $($mZ.frameCount) != 4") }
                 else {
-                    $z0 = @($zf[0].bins); $a0 = @($ff[0].bins); $a1 = @($ff[1].bins); $okPool = $true
+                    $z0 = $mZ.rows[0]; $a0 = $mF.rows[0]; $a1 = $mF.rows[1]; $okPool = $true; $maxPoolD = 0.0
                     for ($bi = 0; $bi -lt $z0.Count; $bi++) {
                         $mx = [math]::Max([double]$a0[$bi], [double]$a1[$bi])
-                        if ([math]::Abs([double]$z0[$bi] - $mx) -gt 1e-6) { $okPool = $false; break }
+                        $d = [math]::Abs([double]$z0[$bi] - $mx)
+                        if ($d -gt $maxPoolD) { $maxPoolD = $d }
+                        if ($d -gt 1e-6) { $okPool = $false; break }
                     }
-                    if (-not $okPool) { $fail.Add('W2: zoom1 frame0 != max-pool(full frame0,frame1)') }
-                    else { Write-Host '  W2: get-tile @zoom1 = max-pool pairs (4 frames; frame0 = max of full 0,1)' }
+                    if (-not $okPool) { $fail.Add("W2b: zoom1 frame0 != max-pool(full frame0,frame1) (max diff $maxPoolD)") }
+                    else { Write-Host ("  W2b: get-tile @zoom1 = max-pool pairs (4 frames; frame0 = max of full 0,1 over {0} bins, max diff {1:e2})" -f $z0.Count, $maxPoolD) }
                 }
             }
 
