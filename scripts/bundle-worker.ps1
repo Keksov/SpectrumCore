@@ -3,7 +3,8 @@
   app tree (folder-copy distribution, WP-D8) and write a sha256 manifest.
 
   Binaries are SYNC-ONLY (WP-D3): they are gitignored in the destination; only the
-  manifest is committed. Re-run after rebuilding the worker.
+  manifest is committed. Invoked automatically at the end of
+  scripts/build_fftw_worker_probe_x64.bat; safe to re-run by hand any time.
 
   Default source: SpectrumCore/build/<platform>  (build it first via
   scripts/build_fftw_worker_probe_x64.bat).

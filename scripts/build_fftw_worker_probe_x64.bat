@@ -73,4 +73,18 @@ if exist "%UOS_DLL_DIR%\libopus.dll"        copy /Y "%UOS_DLL_DIR%\libopus.dll" 
 if exist "%UOS_DLL_DIR%\libogg.dll"         copy /Y "%UOS_DLL_DIR%\libogg.dll"         ..\build\win64\ >nul
 
 echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
+
+rem WP-D3: the copy under MindWaveCore is sync-only; keep it in step with every rebuild
+rem (drop an inherited pwsh7 PSModulePath: it breaks module autoload in powershell 5.1)
+set "PSModulePath="
+if exist "%~dp0..\..\MindWaveCore\server" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bundle-worker.ps1"
+    if errorlevel 1 (
+        echo BUNDLE SYNC FAILED
+        popd
+        exit /b 1
+    )
+) else (
+    echo NOTE: MindWaveCore not found beside SpectrumCore - bundled copy NOT synced.
+)
 popd
