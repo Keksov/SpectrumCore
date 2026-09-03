@@ -35,8 +35,13 @@ Request:
 Response:
 
 ```json
-{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"hopSize":512,"overlap":0.75,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.0,"stopHz":4000.0,"gain":1.0,"frequencyGain":0.0,"drange":120.0,"limit":0.0,"saturation":1.0,"mode":"combined","binding":"native-static","frameCount":83,"binCount":1025,"durationS":1.0}
+{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"fftLength":2048,"zeroPaddingFactor":1,"hopSize":512,"overlap":0.750000,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.000000,"stopHz":4000.000000,"gain":1.000000,"frequencyGain":0.000000,"drange":120.000000,"limit":0.000000,"saturation":1.000000,"mode":"combined","binding":"native-static","frameCount":83,"binCount":1025,"channelCount":1,"durationS":1.000000}
 ```
+
+`fftLength`, `zeroPaddingFactor` and `channelCount` are part of the response: with
+`zeroPaddingFactor = z`, `fftLength = windowSize * z` and `binCount = fftLength / 2 + 1`,
+and the frequency axis is `sampleRate / fftLength` per bin — **not** `sampleRate / windowSize`
+(the F-0052 defect class; the contract suite locks the tile path at `z = 2` in block Z2).
 
 ### `point-query`
 
@@ -77,8 +82,24 @@ Request:
 Response:
 
 ```json
-{"ok":true,"cmd":"get-tile","analysisId":"a1","frameStart":40,"frameCount":2,"zoom":0,"emittedFrameCount":2,"binStart":4,"binCount":16,"sourceBinCount":182,"data":"magnitude","fscale":"log","viewStartHz":80.0,"viewStopHz":4000.0,"binFrequenciesHz":[80.0,97.2,...,4000.0],"frames":[{"frameIndex":40,"timeSec":0.487,"bins":[...]},{"frameIndex":41,"timeSec":0.499,"bins":[...]}]}
+{"ok":true,"cmd":"get-tile","analysisId":"a1","frameStart":40,"frameCount":2,"zoom":0,"emittedFrameCount":2,"tileCacheHit":false,"diskTileCacheHit":false,"tileCacheBytes":128,"tileCacheCount":1,"tileCacheEvictions":0,"binStart":3,"binCount":16,"sourceBinCount":184,"data":"magnitude","fscale":"log","viewStartHz":80.000000,"viewStopHz":4000.000000,"binFrequenciesHz":[80.000000,103.837603,134.778097,174.937932,227.064194,294.722520,382.541000,496.526756,644.476851,836.511642,1085.767047,1409.293093,1829.220208,2374.273020,3081.735238,4000.000000],"binsB64":"jaxYNkXhjTYhT9I2CkwjNyDfqDdDh4o4PQizOhESqzo62cI3YZNXNhzRODWe9Ok0fN1RNM03/DRDACo1uFzfNNJJqTZdbME2fEP6NmnSMjebfK83buKLOHQfszphAas67aS/NxglUTYIj0o1g8O3NK6nlTSNcxU1DDEPNTAe1jQ="}
 ```
+
+(That response is verbatim from the probe on `tests/fixtures/sine440_1s_mono_44k.wav` with
+the `open-analysis` request shown above.)
+
+**Bin payload (SF11.6).** The tile matrix is one base64 field, `binsB64`: little-endian
+Float32, **row-major `[emittedFrameCount][binCount]`**, so the value of display bin `b` in
+emitted row `r` is float `r * binCount + b`. There is no per-frame JSON array — the field
+`frames` was dropped from the response (CT-D9); a reader that still indexes `frames[0].bins`
+compares nothing (F-0053). `binFrequenciesHz` labels the `binCount` display bins.
+
+**Frame identity and time.** The response does not carry per-row `frameIndex`/`timeSec`.
+Emitted row `r` is the full-resolution frame `frameStart + r * 2^zoom` (the first frame of
+the pooled bucket), and the analysis frame time is
+`frameTime(i) = (i * hopSize + windowSize div 2) / sampleRate` — all three parameters are
+echoed by `open-analysis`. `point-query` returns `frameIndex` and `frameTimeSec` for a given
+`timeSec`, so a caller can check its own mapping against the worker's.
 
 Additive time/zoom addressing (W2): instead of `frameStart`/`frameCount` the request may
 give `timeStartSec`/`timeEndSec` (mapped to full-resolution frames via the analysis frame
@@ -86,10 +107,9 @@ times), and an optional `zoom` (default `0`). `zoom = z` returns the overview-py
 `z`: the requested full-resolution frame span is max-pooled in time by `2^z` (a coarse cell
 is `>=` each fine cell it covers, so peaks survive zoom-out). The response echoes the
 requested span in `frameCount` (full-resolution frames), the actual emitted count in
-`emittedFrameCount` (== number of `frames`), and the clamped `zoom`; each emitted frame's
-`frameIndex`/`timeSec` is its first covered full-resolution frame. `zoom = 0` is identical to
-the legacy full-resolution response. Example: `{"cmd":"get-tile","analysisId":"a1",
-"timeStartSec":0.40,"timeEndSec":0.55,"zoom":2,"viewBinCount":16}`.
+`emittedFrameCount` (== the number of rows in `binsB64`), and the clamped `zoom`.
+`zoom = 0` is identical to the legacy full-resolution response. Example:
+`{"cmd":"get-tile","analysisId":"a1","timeStartSec":0.40,"timeEndSec":0.55,"zoom":2,"viewBinCount":16}`.
 
 Budgeted tile cache (W3): computed full-resolution tiles are cached in a budgeted LRU in
 front of the row-reuse cache, so repeated/zoom-varying requests over a range avoid the
@@ -100,6 +120,32 @@ budget (bytes) is set per analysis via the optional `open-analysis` field
 cache is keyed by the full-resolution signature (range, display bins, data/fscale,
 frequency gain, analysis identity) — zoom is applied from the cached full-res tile — so an
 evicted tile is recomputed bit-identically on the next request. All additive.
+
+### `get-peaks`
+
+Waveform envelope for a time range, computed from the raw decoded channel samples (SF24.1):
+min / max / RMS per bucket. This is the backend-computed waveform — the caller never reads
+the audio itself.
+
+Request:
+
+```json
+{"cmd":"get-peaks","analysisId":"a1","timeStartSec":0.0,"timeEndSec":1.0,"buckets":4}
+```
+
+Response:
+
+```json
+{"ok":true,"cmd":"get-peaks","buckets":4,"sampleRate":44100,"durationSec":1.000000,"peaksB64":"APD/vQDw/z3h+rQ9APD/vQDw/z3h+rQ9APD/vQDw/z3h+rQ9APD/vQDw/z3h+rQ9"}
+```
+
+(Verbatim from the probe on `tests/fixtures/sine440_1s_mono_44k.wav`; the blob decodes to
+`[-0.124969, 0.124969, 0.088369]` repeated for each of the 4 buckets — a steady 440 Hz tone.)
+
+- `peaksB64`: little-endian Float32, **interleaved `[min, max, rms]` per bucket**
+  (`3 * buckets` floats).
+- `timeStartSec` defaults to `0`, `timeEndSec` to the analysis duration.
+- `buckets` is clamped to `[1, 100000]`; the response echoes the count actually emitted.
 
 ### `export-matrix`
 
@@ -229,7 +275,8 @@ Response:
 - `mdct-edit-preview-range` reuses the same AVTX preview/resynthesis core over a selected analysis-frame range and returns one per-frame preview item plus range-level summary stats; this keeps the auxiliary edit-preview path tied to the FFTW-owned canonical analysis timeline rather than introducing a second store.
 - `point-query` and `area-query` keep magnitude-derived fields (`magnitude`, `db`) stable; `displayDb` and `normalized` apply view transforms such as `gain`, `frequencyGain`, `drange`, and `limit`, while `value` / `meanValue` / `peakValue` follow the selected `data` mode.
 - `start` and `stop` affect the default tile view range; they do not crop the canonical FFT data store.
-- `get-tile` now returns `binFrequenciesHz` for the emitted `bins`; with `fscale=log`, tile magnitudes are interpolated from canonical linear FFT bins onto a log-spaced display frequency map.
+- `get-tile` returns `binFrequenciesHz` for the emitted display bins; with `fscale=log`, tile magnitudes are interpolated from canonical linear FFT bins onto a log-spaced display frequency map.
+- Bulk numeric payloads are base64 little-endian Float32 blobs, never JSON number arrays: `binsB64` for `get-tile` (row-major `[emittedFrameCount][binCount]`, SF11.6) and `peaksB64` for `get-peaks` (interleaved `[min,max,rms]` per bucket, SF24.1). This is a deliberate performance decision — `FloatToStrF` over the bulk data was the cost — and it is the reason `get-tile` no longer carries a `frames` array at all.
 - With `data=reassign`, tile values and `value` / `meanValue` / `peakValue` fields come from a worker-owned reassigned-magnitude buffer populated by time/frequency correction math; `area-query` peak selection is mode-aware in this mode, while `magnitude`, `db`, `displayDb`, `normalized`, `meanMagnitude`, `maxMagnitude`, and `maxDb` remain anchored to the canonical magnitude store.
 - With `data=phase`, tile values and `value` fields use wrapped radians in `[-pi, pi]`; with `data=uphase`, values use frequency-axis unwrapped radians for the same underlying frames.
 - `frequencyGain` follows the Audacity-style frequency-dependent dB shaping idea: lower-than-1kHz bins are attenuated and higher-than-1kHz bins are boosted in display-oriented fields, without changing canonical magnitudes.
