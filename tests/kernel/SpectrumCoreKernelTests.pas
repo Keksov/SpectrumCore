@@ -100,7 +100,7 @@ begin
       Cos((Pi / ACoeffCount) * ((SampleIndex + 0.5 + (ACoeffCount / 2.0)) * (ACoeffIndex + 0.5)));
 end;
 
-function CalcMdctInverseExpected(const ACoeffs: array of Single; ASampleIndex: Integer): Double;
+function CalcMdctInverseFullExpected(const ACoeffs: array of Single; ASampleIndex: Integer): Double;
 var
   CoeffIndex: Integer;
   CoeffCount: Integer;
@@ -113,9 +113,11 @@ begin
   Result := Result * (2.0 / CoeffCount);
 end;
 
-function CalcMdctInverseFullExpected(const ACoeffs: array of Single; ASampleIndex: Integer): Double;
+function CalcMdctInverseExpected(const ACoeffs: array of Single; ASampleIndex: Integer): Double;
 begin
-  Result := CalcMdctInverseExpected(ACoeffs, ASampleIndex);
+  { Half-length IMDCT follows the FFmpeg AV_TX_FLOAT_MDCT contract (UPSTREAM.md):
+    output[n] = full[N/2 + n], not the first half of the full output. }
+  Result := CalcMdctInverseFullExpected(ACoeffs, ASampleIndex + (Length(ACoeffs) div 2));
 end;
 
 function ReadStridedValue(const ABuffer: TAvtxFloatBuffer; AIndex: Integer;
