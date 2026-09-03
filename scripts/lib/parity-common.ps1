@@ -84,3 +84,39 @@ function Get-MaxAbsDiff($a, $b) {
     }
     return $maxd
 }
+
+# --- executed-block accounting (CT-D10) -------------------------------------
+# A suite whose checks never run reports "pass": status is derived from the number of
+# failures alone, so 0 executed checks = 0 failures = green (the engine behind F-0012 and
+# F-0053). The cure is not a magic minimum count but a declaration: a suite lists the check
+# blocks it is supposed to run, each block marks itself when it reaches a verdict, and any
+# divergence between the two lists fails the suite.
+
+function New-BlockLedger([string[]]$declared) {
+    return [pscustomobject]@{
+        declared = @($declared)
+        executed = (New-Object 'System.Collections.Generic.HashSet[string]')
+    }
+}
+
+# Called by a block once it has produced a verdict (green OR red) — never on the way in.
+function Complete-Block($ledger, [string]$id) { [void]$ledger.executed.Add($id) }
+
+function Assert-BlocksExecuted($ledger, $failList) {
+    if (@($ledger.declared).Count -eq 0) {
+        $failList.Add('block accounting: the declared block list is empty')
+        return
+    }
+    $missing = @($ledger.declared | Where-Object { -not $ledger.executed.Contains($_) })
+    $unknown = @($ledger.executed | Where-Object { $ledger.declared -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        $failList.Add("block accounting: declared but never executed: $($missing -join ', ')")
+    }
+    if ($unknown.Count -gt 0) {
+        $failList.Add("block accounting: executed but not declared: $($unknown -join ', ')")
+    }
+    if (($missing.Count -eq 0) -and ($unknown.Count -eq 0)) {
+        Write-Host ("  blocks executed: {0}/{1} declared ({2})" -f `
+            $ledger.executed.Count, @($ledger.declared).Count, (@($ledger.declared) -join ', '))
+    }
+}

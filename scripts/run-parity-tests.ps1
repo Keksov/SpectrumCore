@@ -6,8 +6,11 @@
                 print the next actionable step (resume protocol, plan §1.1).
     unit        build + run the Free Pascal CLI numeric unit tests (cli/tests).
     golden      fixture × parameter outputs vs committed cli/tests/golden within tolerance.
-    structural  structural checks vs ffmpeg/Audacity references (non-blocking; seeded empty).
-    contract    worker JSON-contract regression vs fftw-worker-probe-contract.md.
+    structural  structural checks vs ffmpeg/Audacity references (non-blocking: its failures
+                do not change the exit code). NOT empty — see Invoke-StructuralSuite.
+    contract    worker JSON-contract regression vs fftw-worker-probe-contract.md. Declares
+                the cross-check blocks it must run and fails if any of them did not run
+                (CT-D10) — a suite that executes nothing must never report "pass".
     all         run every suite.
 
   Flags:
@@ -289,6 +292,11 @@ function Invoke-ContractSuite {
     Write-Head 'suite: contract'
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
+    # CT-D10: every cross-check block this suite is supposed to run, declared up front.
+    # Each block calls Complete-Block once it reaches a verdict; a block that silently stops
+    # running (dead reader, commented out, skipped by an early continue) shows up as a
+    # declared-but-never-executed failure instead of vanishing into a green "0 of 0".
+    $blocks = New-BlockLedger @('S1.3', 'W2a', 'W2b', 'W3', 'W1', 'B1.2', 'B2.2', 'B3.2', 'B4')
     $exe = Join-Path $BuildDir 'SpectrumCoreFftwWorkerProbe.exe'
     $fixture = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
@@ -372,6 +380,7 @@ function Invoke-ContractSuite {
                         } else {
                             Write-Host ("  S1.3 crosscheck frame {0}: worker get-tile == one-shot frame ({1} bins compared, max diff {2:e2})" -f $k, $wb.Count, $maxd)
                         }
+                        Complete-Block $blocks 'S1.3'
                     }
                 }
             }
@@ -403,6 +412,7 @@ function Invoke-ContractSuite {
                     Write-Host ("  W2a: frame-time formula (i*{0} + {1})/{2} agrees with the worker (frame 3 -> {3:f6} s, point-query frameIndex 3, delta {4:e2})" -f `
                         $hop, [int][math]::Floor($win / 2), $sr, $t3, [math]::Abs([double]$pq3.frameTimeSec - $t3))
                 }
+                Complete-Block $blocks 'W2a'
                 # (a) zoom 0 addressed by the time range covering frames 0..7 == the frame-range tile.
                 $total++
                 $tStart = & $frameTime 0; $tEnd = & $frameTime 7
@@ -422,6 +432,7 @@ function Invoke-ContractSuite {
                     elseif ($maxd -gt 1e-6) { $fail.Add("W2a: zoom0-by-time != frame-range (max diff $maxd)") }
                     else { Write-Host ("  W2a: get-tile by time [{0:f6}..{1:f6}] s @zoom0 == frame-range tile (8 frames x {2} bins, max diff {3:e2})" -f $tStart, $tEnd, $mT.binCount, $maxd) }
                 }
+                Complete-Block $blocks 'W2a'
                 # (b) zoom 1 max-pools adjacent frame pairs -> 4 frames; frame0 == max(full 0, full 1).
                 $total++
                 $tileZ = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 0; frameCount = 8; zoom = 1; viewBinCount = 24 })
@@ -439,6 +450,7 @@ function Invoke-ContractSuite {
                     if (-not $okPool) { $fail.Add("W2b: zoom1 frame0 != max-pool(full frame0,frame1) (max diff $maxPoolD)") }
                     else { Write-Host ("  W2b: get-tile @zoom1 = max-pool pairs (4 frames; frame0 = max of full 0,1 over {0} bins, max diff {1:e2})" -f $z0.Count, $maxPoolD) }
                 }
+                Complete-Block $blocks 'W2b'
             }
 
             # --- W3 cross-check: budgeted whole-tile cache (hit / eviction / correctness) ---
@@ -451,6 +463,7 @@ function Invoke-ContractSuite {
             if (($null -eq $m0) -or ($null -eq $h0) -or ($m0.tileCacheHit) -or (-not $h0.tileCacheHit)) {
                 $fail.Add("W3: expected miss-then-hit (hit0=$($m0.tileCacheHit), hit1=$($h0.tileCacheHit))")
             } else { Write-Host '  W3: repeat get-tile -> tileCacheHit true' }
+            Complete-Block $blocks 'W3'
             $mRef0 = Read-TileMatrix $h0 'W3: warm tile' $fail
             # churn distinct ranges to force evictions under the 1024-byte budget (512 B/tile)
             foreach ($fs in 8, 16, 24, 32, 40) { [void](Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = $fs; frameCount = 4; viewBinCount = 32 })) }
@@ -459,6 +472,7 @@ function Invoke-ContractSuite {
             if (($null -eq $afterChurn) -or ([int]$afterChurn.tileCacheEvictions -le 0) -or ([int64]$afterChurn.tileCacheBytes -gt 1024)) {
                 $fail.Add("W3: budget not enforced (evictions=$($afterChurn.tileCacheEvictions), bytes=$($afterChurn.tileCacheBytes), budget=1024)")
             } else { Write-Host ("  W3: budget enforced (evictions={0}, bytes={1} <= 1024)" -f $afterChurn.tileCacheEvictions, $afterChurn.tileCacheBytes) }
+            Complete-Block $blocks 'W3'
             # frameStart 0 was evicted -> recomputed (miss) and bit-identical to the original
             $re0 = Invoke-WorkerCmd $proc $req0
             $total++
@@ -476,6 +490,7 @@ function Invoke-ContractSuite {
                     else { Write-Host ("  W3: evicted tile recomputed identically ({0} frames x {1} bins compared, max diff {2:e2})" -f $mRe0.frameCount, $mRe0.binCount, $maxd) }
                 }
             }
+            Complete-Block $blocks 'W3'
 
             # --- W1 cross-check: worker export-matrix blob == one-shot --format binary --scale linear ---
             $osBase = Join-Path ([System.IO.Path]::GetTempPath()) ('sc_w1_os_' + [guid]::NewGuid().ToString('N'))
@@ -491,6 +506,7 @@ function Invoke-ContractSuite {
                 elseif ($ex.sha256 -ne $osSha) { $fail.Add("W1: sha256 mismatch worker=$($ex.sha256) one-shot=$osSha") }
                 else { Write-Host ("  W1: export-matrix blob == one-shot binary (sha256 {0}..., {1} frames x {2} bins)" -f $ex.sha256.Substring(0, 12), $ex.frames, $ex.bins) }
             }
+            Complete-Block $blocks 'W1'
             foreach ($p in "$osBase.bin", "$osBase.json", "$wkBase.bin", "$wkBase.json") { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
 
             # --- B1.2 cross-check: worker honours Audacity fscale=mel (NumberScale map) ---
@@ -510,6 +526,7 @@ function Invoke-ContractSuite {
                 elseif ($mid -ge $linMid) { $fail.Add("B1.2: mel mid $mid not below linear mid $linMid") }
                 else { Write-Host ("  B1.2: worker fscale=mel binFrequenciesHz monotone; mid {0:n0} Hz < linear mid {1:n0} Hz" -f $mid, $linMid) }
             }
+            Complete-Block $blocks 'B1.2'
 
             # --- B2.2 cross-check: worker data=pitch (EAC) flows end-to-end ---
             $rePitch = [ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; data = 'pitch' }
@@ -525,6 +542,7 @@ function Invoke-ContractSuite {
                 elseif ($pmax -lt (5.0 * $pmean)) { $fail.Add("B2.2: pitch tile no dominant peak (max $pmax, mean $pmean)") }
                 else { Write-Host ("  B2.2: worker data=pitch EAC tile has a dominant peak over {0} bins (max {1:n3} >> mean {2:n3})" -f $pb.Count, $pmax, $pmean) }
             }
+            Complete-Block $blocks 'B2.2'
 
             # --- B3.2 cross-check: worker zero-padding factor doubles FFT/bin resolution ---
             $reZp = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'open-analysis'; analysisId = 'c1'; input = $abs; window = 2048; hop = 512; channel = 0; zeroPaddingFactor = 2 })
@@ -534,6 +552,7 @@ function Invoke-ContractSuite {
             elseif ([int]$reZp.fftLength -ne 4096) { $fail.Add("B3.2: fftLength $($reZp.fftLength) != 4096 (window 2048 x pad 2)") }
             elseif ([int]$reZp.binCount -ne 2049) { $fail.Add("B3.2: binCount $($reZp.binCount) != 2049 (= 2N-1)") }
             else { Write-Host ("  B3.2: worker zeroPaddingFactor=2 -> fftLength {0}, binCount {1}" -f $reZp.fftLength, $reZp.binCount) }
+            Complete-Block $blocks 'B3.2'
 
             # --- B4 (WA3.1): non-WAV input formats decode in the worker (flac/mp3/opus) ---
             foreach ($fmt in @(@{ ext = 'flac' }, @{ ext = 'mp3' }, @{ ext = 'opus' })) {
@@ -551,6 +570,7 @@ function Invoke-ContractSuite {
                     $pk = if ($null -ne $aqf) { $aqf.peakFreqHz } else { '<none>' }
                     $fail.Add("B4 $($fmt.ext): tone peak $pk not ~440 or open failed")
                 }
+                Complete-Block $blocks 'B4'
             }
 
             $cl = [ordered]@{ cmd = 'close-analysis'; analysisId = 'c1' }
@@ -564,6 +584,10 @@ function Invoke-ContractSuite {
     } elseif ($fail.Count -eq 0) {
         $fail.Add("worker exe not found after build: $exe")
     }
+
+    # CT-D10: the declared blocks must match the executed ones, or the suite is not green —
+    # otherwise a suite that ran nothing still reports pass ($status looks only at failures).
+    $total++; Assert-BlocksExecuted $blocks $fail
 
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'contract' $status ($total - $fail.Count) $total $fail $null)
