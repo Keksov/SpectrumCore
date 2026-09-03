@@ -44,6 +44,10 @@ $ResultsDir   = Join-Path $ResultsRoot $Stamp
 $FpcBin       = Join-Path $KkRoot 'VendorsCore/fpc/fpc-main/bin/x86_64-win64'
 $FpcExe       = Join-Path $FpcBin 'fpc.exe'
 
+# get-tile blob decoder, shared with probe-bin-mapping.ps1 (CT-D8): since SF11.6 tiles carry
+# binsB64, not per-frame JSON arrays. Never re-implement it here.
+. (Join-Path $ScriptDir 'lib/parity-common.ps1')
+
 function Write-Head([string]$m) { Write-Host ''; Write-Host ('=== ' + $m + ' ===') }
 function Write-Info([string]$m) { Write-Host $m }
 
@@ -328,7 +332,8 @@ function Invoke-ContractSuite {
             $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $aq) 'area-query' @('peakValue','cellCount','peakFreqHz') $fail
 
             $gt = [ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = 10; frameCount = 2; viewBinCount = 16 }
-            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $gt) 'get-tile' @('frames','binFrequenciesHz','binCount') $fail
+            # CT-D4: the tile payload is binsB64 (SF11.6); 'frames' is gone from the contract (CT-D9).
+            $total++; Assert-WorkerResponse (Invoke-WorkerCmd $proc $gt) 'get-tile' @('binsB64','emittedFrameCount','binFrequenciesHz','binCount') $fail
 
             # --- S1.3 cross-check: worker get-tile (raw magnitude, lin/full bins) == one-shot --scale linear frames.
             #     Proves the one-shot and the worker share one compute core (analysis 'c1' is open on the
@@ -355,19 +360,16 @@ function Invoke-ContractSuite {
                     foreach ($k in @(0, [int]($osCount / 2), ($osCount - 1))) {
                         $total++
                         $tile = Invoke-WorkerCmd $proc ([ordered]@{ cmd = 'get-tile'; analysisId = 'c1'; frameStart = $k; frameCount = 1 })
-                        if (($null -eq $tile) -or (-not $tile.ok)) { $fail.Add("crosscheck frame ${k}: tile error"); continue }
-                        $wb = @($tile.frames)[0].bins
+                        $tm = Read-TileMatrix $tile "crosscheck frame ${k}" $fail
+                        if ($null -eq $tm) { continue }
+                        $wb = $tm.rows[0]
                         $ob = $osFrames[$k]
                         if ($wb.Count -ne $ob.Count) { $fail.Add("crosscheck frame ${k}: bin count $($wb.Count) vs $($ob.Count)"); continue }
-                        $maxd = 0.0
-                        for ($bi = 0; $bi -lt $wb.Count; $bi++) {
-                            $d = [math]::Abs([double]$wb[$bi] - [double]$ob[$bi])
-                            if ($d -gt $maxd) { $maxd = $d }
-                        }
+                        $maxd = Get-MaxAbsDiff $wb $ob
                         if ($maxd -gt 1e-4) {
                             $fail.Add("crosscheck frame ${k}: worker tile vs one-shot max diff $maxd > 1e-4")
                         } else {
-                            Write-Host ("  crosscheck frame {0}: worker get-tile == one-shot frame (max diff {1:e2})" -f $k, $maxd)
+                            Write-Host ("  S1.3 crosscheck frame {0}: worker get-tile == one-shot frame ({1} bins compared, max diff {2:e2})" -f $k, $wb.Count, $maxd)
                         }
                     }
                 }

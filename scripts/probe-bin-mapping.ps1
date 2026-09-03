@@ -24,6 +24,8 @@ $ErrorActionPreference = 'Stop'
 # Invariant culture: dots in numbers regardless of the host locale (the artifact is diffed).
 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Decode-BinsB64 lives in the shared lib — one decoder for probe + parity harness (CT-D8).
+. (Join-Path $ScriptDir 'lib/parity-common.ps1')
 $RepoDir = Split-Path -Parent $ScriptDir
 $BuildDir = Join-Path $RepoDir 'build\win64'
 if ($WorkerExe -eq '') { $WorkerExe = Join-Path $BuildDir 'SpectrumCoreFftwWorkerProbe.exe' }
@@ -57,16 +59,6 @@ function Invoke-WorkerCmd($proc, $obj) {
     $proc.StandardInput.WriteLine($line)
     $proc.StandardInput.Flush()
     return (Read-WorkerLine $proc)
-}
-
-function Decode-BinsB64([string]$b64, [int]$frameCount, [int]$binCount) {
-    $bytes = [Convert]::FromBase64String($b64)
-    if ($bytes.Length -ne $frameCount * $binCount * 4) {
-        throw "binsB64 length $($bytes.Length) != $frameCount x $binCount x 4"
-    }
-    $vals = New-Object 'single[]' ($frameCount * $binCount)
-    [Buffer]::BlockCopy($bytes, 0, $vals, 0, $bytes.Length)
-    return $vals
 }
 
 Write-Host '== probe-bin-mapping (F-0052) =='
