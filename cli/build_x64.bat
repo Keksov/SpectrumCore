@@ -63,16 +63,20 @@ if errorlevel 1 exit /b 1
 
 if "%~1"=="clean" (
     echo Cleaning build artifacts...
-    if exist ..\build\win64\dcu del /Q ..\build\win64\dcu\* 2>nul
+    if exist ..\build\win64\native\dcu del /Q ..\build\win64\native\dcu\* 2>nul
     if exist ..\build\win64\SpectrumCore.exe del /Q ..\build\win64\SpectrumCore.exe
     echo Done.
     popd
     exit /b 0
 )
 
-if not exist ..\build\win64\dcu mkdir ..\build\win64\dcu
+rem Units built WITH the define get their own cache — see scripts\build_bin_mapping_tests_x64.bat
+rem for the measurement (F-0060, 2026-09-06): a default-mode kernel build leaves define-less units
+rem in the shared dcu, FPC does not rebuild on a changed -d, and the CLI then refuses the lazy
+rem --data phase/uphase modes with exit 4.
+if not exist ..\build\win64\native\dcu mkdir ..\build\win64\native\dcu
 
-"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\src\apps\SpectrumCore.pas
+"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -FU..\build\win64\native\dcu -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\src\apps\SpectrumCore.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

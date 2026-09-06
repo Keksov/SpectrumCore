@@ -29,9 +29,12 @@ set "PATH=%ROOT_FPC_BIN%;%PATH%"
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
 
-if not exist ..\build\win64\dcu mkdir ..\build\win64\dcu
+rem Units built WITH the define get their own cache — see build_bin_mapping_tests_x64.bat for the
+rem measurement (F-0060, 2026-09-06): a default-mode kernel build leaves define-less units in the
+rem shared dcu, FPC reuses them, and this exe dies with runtime error 217.
+if not exist ..\build\win64\native\dcu mkdir ..\build\win64\native\dcu
 
-"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\tests\SpectrumCoreStreamTests.pas
+"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -FU..\build\win64\native\dcu -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\tests\SpectrumCoreStreamTests.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd

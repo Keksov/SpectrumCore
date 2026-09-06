@@ -29,9 +29,15 @@ set "PATH=%ROOT_FPC_BIN%;%PATH%"
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
 
-if not exist ..\build\win64\dcu mkdir ..\build\win64\dcu
+rem Units built WITH the define get their own cache. The shared ..\build\win64\dcu is filled by
+rem builds WITHOUT it (run_kernel_tests_x64.bat in default mode), and FPC does not rebuild a unit
+rem when only -d changes: the exe then links a binding that reports "not enabled" and dies with
+rem runtime error 217. Measured 2026-09-06 (F-0060): kernel locks green -> this suite red, and a
+rem wipe of the dcu dir made it green again. Same split the kernel bat already does for its own
+rem native mode.
+if not exist ..\build\win64\native\dcu mkdir ..\build\win64\native\dcu
 
-"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\tests\SpectrumCoreBinMappingTests.pas
+"%FPC%" -n @fpc-x64.cfg -dSPECTRUMCORE_ENABLE_NATIVE_LINK -FU..\build\win64\native\dcu -Fu"%LIB_SRC_DIR%" -Fl"%FFTW_LIB_DIR%" -Fl"%MSYS2_ROOT%\mingw64\lib" ..\tests\SpectrumCoreBinMappingTests.pas
 if %ERRORLEVEL% neq 0 (
     echo BUILD FAILED
     popd
