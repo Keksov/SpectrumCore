@@ -77,17 +77,16 @@ if exist "%UOS_DLL_DIR%\libogg.dll"         copy /Y "%UOS_DLL_DIR%\libogg.dll"  
 
 echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
 
-rem WP-D3: the copy under MindWaveCore is sync-only; keep it in step with every rebuild
+rem WP-D3: the copies under the hosts are sync-only; keep them in step with every rebuild.
+rem GCY5.3 (plan gnauralcity, GCY-D36): bundle-worker.ps1 itself picks the destinations -- every host
+rem of the workspace's ..\..\hosts.json; without a registry the old single MindWaveCore\server, and
+rem with neither it prints a NOTE and syncs nothing (exit 0).
 rem (drop an inherited pwsh7 PSModulePath: it breaks module autoload in powershell 5.1)
 set "PSModulePath="
-if exist "%~dp0..\..\MindWaveCore\server" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bundle-worker.ps1"
-    if errorlevel 1 (
-        echo BUNDLE SYNC FAILED
-        popd
-        exit /b 1
-    )
-) else (
-    echo NOTE: MindWaveCore not found beside SpectrumCore - bundled copy NOT synced.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bundle-worker.ps1"
+if errorlevel 1 (
+    echo BUNDLE SYNC FAILED
+    popd
+    exit /b 1
 )
 popd
