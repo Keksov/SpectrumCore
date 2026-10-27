@@ -211,6 +211,8 @@ function ContentSamplesKey(const AContentHash: string; AChannelIdx: Integer): st
 { F-0107 (SWR-D13): the key of samples patched to content version AContentHash — a namespace of
   its own, so a patched copy is never handed out as the full render of that version. }
 function PatchSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
+{ F-0108 (SRE-D3): whether a copy under AKey is held right now — an open by samplesKey joins it. }
+function SharedSamplesHeld(const AKey: string): Boolean;
 { F-0107: bytes of decoded samples the registry holds right now, each shared copy counted once. }
 function DecodedSamplesBytes: Int64;
 
@@ -274,6 +276,11 @@ begin
     if GSharedSamples[I].Key = AKey then
       Exit(I);
   Result := -1;
+end;
+
+function SharedSamplesHeld(const AKey: string): Boolean;
+begin
+  Result := (AKey <> '') and (SharedSamplesIndex(AKey) >= 0);
 end;
 
 procedure SharedSamplesAdd(const AKey: string; ASamples: PSingle; ASampleCount: Int64;

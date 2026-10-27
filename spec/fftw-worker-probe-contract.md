@@ -46,6 +46,13 @@ its own (`"u:<n>"`). `decodedBytes` is what all copies held by the worker cost r
 copy counted once — the host's memory budget counts by `samplesKey`. A `windowOverride` sibling
 (`get-tile`) reads its base's current copy.
 
+Reopen by copy (F-0108, SRE-D3): the optional request field `samplesKey` — a key some analysis echoed —
+joins that copy as it is NOW (patched samples included, `"p:…"`) and does not decode `input`; it wins
+over `tileContentHash`, which then only addresses the tile disk cache. A key the worker does not hold
+(a restarted worker, a released copy) is an error, `{"ok":false,"cmd":"open-analysis","error":"unknown
+samplesKey <key>"}`, and no copy is added. The host reopens with new params by opening the new analysis
+on the old one's `samplesKey` BEFORE closing the old one — closing first would release the copy.
+
 `fftLength`, `zeroPaddingFactor` and `channelCount` are part of the response: with
 `zeroPaddingFactor = z`, `fftLength = windowSize * z` and `binCount = fftLength / 2 + 1`,
 and the frequency axis is `sampleRate / fftLength` per bin — **not** `sampleRate / windowSize`

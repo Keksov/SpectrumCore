@@ -1319,6 +1319,7 @@ procedure HandleOpenAnalysis(AObj: TJSONObject);
 var
   NewAnalysis: TFftwAnalysis;
   Config: TSpectrumAnalysisConfig;
+  SamplesKey: string;
 begin
   NewAnalysis := nil;
   try
@@ -1363,9 +1364,19 @@ begin
     if JsonHas(AObj, 'mode') then
       Config.ChannelMode := ParseAnalysisChannelMode(JsonString(AObj, 'mode', ''));
 
-    { F-0107 (SWR-D12): every analysis of this content and channel shares one decode. }
-    NewAnalysis := TFftwAnalysis.Create(Config,
-      ContentSamplesKey(JsonString(AObj, 'tileContentHash', ''), Config.ChannelIdx));
+    { F-0107 (SWR-D12): every analysis of this content and channel shares one decode.
+      F-0108 (SRE-D3): a `samplesKey` joins that very copy — a reopen with new params reads the
+      samples its predecessor holds now, patched ones included, and never decodes `input`; a copy
+      the worker does not hold is an error, not a silent decode of a file of another version. }
+    SamplesKey := JsonString(AObj, 'samplesKey', '');
+    if SamplesKey <> '' then
+    begin
+      if not SharedSamplesHeld(SamplesKey) then
+        raise Exception.CreateFmt('unknown samplesKey %s', [SamplesKey]);
+    end
+    else
+      SamplesKey := ContentSamplesKey(JsonString(AObj, 'tileContentHash', ''), Config.ChannelIdx);
+    NewAnalysis := TFftwAnalysis.Create(Config, SamplesKey);
     // Keep previously-opened analyses (concurrent stereo L/R); register this one.
     Current := NewAnalysis;
     NewAnalysis := nil;
