@@ -90,6 +90,9 @@ type
     FLazy: Boolean;
     FNeedPhase: Boolean;
     FSamples: PSingle;
+    { F-0107 (SWR-D12): FSamples is a SHARED copy of the decoded channel, held by this key in the
+      unit's registry — every analysis of the same content and channel reads the same samples. }
+    FSamplesKey: string;
     FWindowLut: array of Single;
     FRangeMag: PSingle;
     FRangePhase: PSingle;
@@ -116,7 +119,9 @@ type
     procedure UnwrapFramePhases(AWrapped, AUnwrapped: PSingle);
     procedure DefaultViewBins(out ABinStart, ABinCount: Integer);
   public
-    constructor Create(const AConfig: TSpectrumAnalysisConfig);
+    { F-0107 (SWR-D12): ASamplesKey names the decoded channel this analysis shares — ContentSamplesKey
+      for an open, a base analysis' SamplesKey for its sibling. Empty: a copy of its own. }
+    constructor Create(const AConfig: TSpectrumAnalysisConfig; const ASamplesKey: string = '');
     destructor Destroy; override;
     { Opt C: ensure [AStart, AStart+ACount) magnitude(+phase) is computed (lazy modes);
       no-op for the eager reassignment path. ClearRange frees the transient buffer. }
@@ -164,8 +169,19 @@ type
       so there is no phase discontinuity at the seams and the STFT frames spanning them stay
       valid. Lazy modes only — the eager reassignment path has no FSamples to patch.
 
+      F-0107 (SWR-D13): the samples may be shared, so the write is copy-on-write by content version.
+      ATargetKey (PatchSamplesKey of the new version) names the samples once patched:
+        1. this analysis already holds ATargetKey — write in place;
+        2. another analysis already moved there — switch to that copy, then write (the same version's
+           same stretch: the bytes are already the same);
+        3. this analysis is the copy's only holder — write in place, the copy takes ATargetKey;
+        4. otherwise — copy, write, register the copy under ATargetKey.
+      Analyses of the old version keep their samples untouched. Empty ATargetKey: never shared.
+
       Returns the number of samples written. }
-    function PatchSamples(const APatchPath: string; ADestStartSample: Int64): Int64;
+    function PatchSamples(const APatchPath: string; ADestStartSample: Int64;
+      const ATargetKey: string = ''): Int64;
+    property SamplesKey: string read FSamplesKey;
     property AnalysisId: string read FAnalysisId;
     property InputPath: string read FInputPath;
     property WindowSize: Integer read FWindowSize;
@@ -189,6 +205,15 @@ type
     property TileParamsHash: string read FTileParamsHash write FTileParamsHash;
   end;
 
+{ F-0107 (SWR-D12): the shared-samples key of a channel decoded from content AContentHash (the
+  open's tileContentHash); empty hash -> empty key (not shared). }
+function ContentSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
+{ F-0107 (SWR-D13): the key of samples patched to content version AContentHash — a namespace of
+  its own, so a patched copy is never handed out as the full render of that version. }
+function PatchSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
+{ F-0107: bytes of decoded samples the registry holds right now, each shared copy counted once. }
+function DecodedSamplesBytes: Int64;
+
 implementation
 
 uses
@@ -198,6 +223,113 @@ uses
   SpectrumCoreAudioReader,
   SpectrumCoreFftw3f,
   SpectrumCorePitchEac;
+
+{ F-0107 (SWR-D12): the registry of shared decoded channels. Measured on the owner's screen
+  (2026-10-27): a 73-minute schedule shows four spectrogram graphs, each one an analysis with its own
+  decode — 778 MB apiece, 2.2 GB in the worker for three of them, and the host's budget evicted the
+  fourth's sibling. The samples do not depend on the analysis params at all; they are decoded once
+  per (content, channel) and refcounted. Only the worker's main thread touches the registry: stdio
+  commands are serial, and the STFT threads only READ samples, inside one command. }
+type
+  TSharedSamples = record
+    Key: string;
+    Samples: PSingle;
+    SampleCount: Int64;
+    Info: TWavInfo;
+    RefCount: Integer;
+  end;
+
+var
+  GSharedSamples: array of TSharedSamples;
+  GPrivateSamplesSeq: Int64 = 0;
+
+function ContentSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
+begin
+  if AContentHash = '' then
+    Result := ''
+  else
+    Result := 'c:' + AContentHash + '#' + IntToStr(AChannelIdx);
+end;
+
+function PatchSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
+begin
+  if AContentHash = '' then
+    Result := ''
+  else
+    Result := 'p:' + AContentHash + '#' + IntToStr(AChannelIdx);
+end;
+
+{ An empty key means "share with nobody": a key no other analysis can ask for. }
+function PrivateSamplesKey: string;
+begin
+  Inc(GPrivateSamplesSeq);
+  Result := 'u:' + IntToStr(GPrivateSamplesSeq);
+end;
+
+function SharedSamplesIndex(const AKey: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GSharedSamples) do
+    if GSharedSamples[I].Key = AKey then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure SharedSamplesAdd(const AKey: string; ASamples: PSingle; ASampleCount: Int64;
+  const AInfo: TWavInfo);
+begin
+  SetLength(GSharedSamples, Length(GSharedSamples) + 1);
+  GSharedSamples[High(GSharedSamples)].Key := AKey;
+  GSharedSamples[High(GSharedSamples)].Samples := ASamples;
+  GSharedSamples[High(GSharedSamples)].SampleCount := ASampleCount;
+  GSharedSamples[High(GSharedSamples)].Info := AInfo;
+  GSharedSamples[High(GSharedSamples)].RefCount := 1;
+end;
+
+{ The samples under AKey, decoding APath's channel only if nobody holds them yet. nil on failure. }
+function SharedSamplesAcquire(const AKey, APath: string; AChannelIdx: Integer;
+  out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
+var
+  Idx: Integer;
+begin
+  Idx := SharedSamplesIndex(AKey);
+  if Idx >= 0 then
+  begin
+    Inc(GSharedSamples[Idx].RefCount);
+    AInfo := GSharedSamples[Idx].Info;
+    ASampleCount := GSharedSamples[Idx].SampleCount;
+    Exit(GSharedSamples[Idx].Samples);
+  end;
+  Result := AudioLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
+  if Result <> nil then
+    SharedSamplesAdd(AKey, Result, ASampleCount, AInfo);
+end;
+
+procedure SharedSamplesRelease(const AKey: string);
+var
+  Idx, J: Integer;
+begin
+  Idx := SharedSamplesIndex(AKey);
+  if Idx < 0 then
+    Exit;
+  Dec(GSharedSamples[Idx].RefCount);
+  if GSharedSamples[Idx].RefCount > 0 then
+    Exit;
+  FreeMem(GSharedSamples[Idx].Samples);
+  for J := Idx to High(GSharedSamples) - 1 do
+    GSharedSamples[J] := GSharedSamples[J + 1];
+  SetLength(GSharedSamples, Length(GSharedSamples) - 1);
+end;
+
+function DecodedSamplesBytes: Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(GSharedSamples) do
+    Inc(Result, GSharedSamples[I].SampleCount * SizeOf(Single));
+end;
 
 type
   { SF6.3 (opt B): one worker thread computes the standard STFT (magnitude, and
@@ -534,7 +666,8 @@ begin
     FFftLength, ABinStart, ABinCount);
 end;
 
-constructor TFftwAnalysis.Create(const AConfig: TSpectrumAnalysisConfig);
+constructor TFftwAnalysis.Create(const AConfig: TSpectrumAnalysisConfig;
+  const ASamplesKey: string);
 var
   WavInfo: TWavInfo;
   Samples: PSingle;
@@ -608,8 +741,13 @@ begin
   OutMem := nil;
   Plan := nil;
 
+  if ASamplesKey = '' then
+    FSamplesKey := PrivateSamplesKey
+  else
+    FSamplesKey := ASamplesKey;
+
   try
-    Samples := AudioLoadChannel(FInputPath, FChannelIdx, WavInfo, FSampleCount);
+    Samples := SharedSamplesAcquire(FSamplesKey, FInputPath, FChannelIdx, WavInfo, FSampleCount);
     if Samples = nil then
       raise Exception.Create('FFTW analysis: failed to load audio samples');
     if FSampleCount < FWindowSize then
@@ -803,8 +941,9 @@ begin
       FftwfRelease(OutMem);
     if InMem <> nil then
       FftwfRelease(InMem);
+    { Not kept (eager mode, or a failure before the lazy branch took it): give the reference back. }
     if Samples <> nil then
-      FreeMem(Samples);
+      SharedSamplesRelease(FSamplesKey);
     fftwf_cleanup;
   end;
 end;
@@ -817,7 +956,7 @@ begin
       transient range buffers (not separately owned) -- free the buffers instead. }
     ClearRange;
     if FSamples <> nil then
-      FreeMem(FSamples);
+      SharedSamplesRelease(FSamplesKey);
     FSamples := nil;
     if FEacData <> nil then
       FreeMem(FEacData);
@@ -846,11 +985,60 @@ begin
 end;
 
 function TFftwAnalysis.PatchSamples(const APatchPath: string;
-  ADestStartSample: Int64): Int64;
+  ADestStartSample: Int64; const ATargetKey: string): Int64;
 var
   PatchInfo: TWavInfo;
   PatchSampleCount: Int64;
   PatchBuf: PSingle;
+
+  { SWR-D13: make FSamples a copy this analysis may write as version TargetKey (see the interface). }
+  procedure TakeSamplesForWrite;
+  var
+    TargetKey: string;
+    Idx: Integer;
+    Dup: PSingle;
+    Info: TWavInfo;
+  begin
+    TargetKey := ATargetKey;
+    if TargetKey = '' then
+      TargetKey := PrivateSamplesKey;
+    if FSamplesKey = TargetKey then
+      Exit; { 1 }
+    Idx := SharedSamplesIndex(TargetKey);
+    if Idx >= 0 then
+    begin
+      { 2: a copy of exactly this version already exists. A different length would mean the key
+        lies about the content — refuse, the host falls back to a full open. }
+      if GSharedSamples[Idx].SampleCount <> FSampleCount then
+        raise Exception.CreateFmt(
+          'patch-analysis: samples %s hold %d samples, the analysis %d',
+          [TargetKey, GSharedSamples[Idx].SampleCount, FSampleCount]);
+      Inc(GSharedSamples[Idx].RefCount);
+      Dup := GSharedSamples[Idx].Samples;
+      SharedSamplesRelease(FSamplesKey);
+      FSamples := Dup;
+      FSamplesKey := TargetKey;
+      Exit;
+    end;
+    Idx := SharedSamplesIndex(FSamplesKey);
+    if Idx < 0 then
+      raise Exception.CreateFmt('patch-analysis: samples %s are not registered', [FSamplesKey]);
+    if GSharedSamples[Idx].RefCount = 1 then
+    begin
+      GSharedSamples[Idx].Key := TargetKey; { 3 }
+      FSamplesKey := TargetKey;
+      Exit;
+    end;
+    { 4. The info goes by value: SharedSamplesAdd grows the very array a reference would point into. }
+    Info := GSharedSamples[Idx].Info;
+    Dup := GetMem(FSampleCount * SizeOf(Single));
+    Move(FSamples^, Dup^, FSampleCount * SizeOf(Single));
+    SharedSamplesAdd(TargetKey, Dup, FSampleCount, Info);
+    SharedSamplesRelease(FSamplesKey);
+    FSamples := Dup;
+    FSamplesKey := TargetKey;
+  end;
+
 begin
   Result := 0;
   if not FLazy then
@@ -879,6 +1067,7 @@ begin
         'patch-analysis: patch [%d, %d) does not fit the analysis (%d samples)',
         [ADestStartSample, ADestStartSample + PatchSampleCount, FSampleCount]);
 
+    TakeSamplesForWrite;
     if PatchSampleCount > 0 then
       Move(PatchBuf^, (FSamples + ADestStartSample)^,
         PatchSampleCount * SizeOf(Single));

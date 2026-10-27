@@ -35,8 +35,16 @@ Request:
 Response:
 
 ```json
-{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"fftLength":2048,"zeroPaddingFactor":1,"hopSize":512,"overlap":0.750000,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.000000,"stopHz":4000.000000,"gain":1.000000,"frequencyGain":0.000000,"drange":120.000000,"limit":0.000000,"saturation":1.000000,"mode":"combined","binding":"native-static","frameCount":83,"binCount":1025,"channelCount":1,"durationS":1.000000}
+{"ok":true,"cmd":"open-analysis","analysisId":"a1","sampleRate":44100,"windowSize":2048,"fftLength":2048,"zeroPaddingFactor":1,"hopSize":512,"overlap":0.750000,"windowFunc":"hann","data":"magnitude","fscale":"log","scale":"sqrt","startHz":80.000000,"stopHz":4000.000000,"gain":1.000000,"frequencyGain":0.000000,"drange":120.000000,"limit":0.000000,"saturation":1.000000,"mode":"combined","binding":"native-static","frameCount":83,"binCount":1025,"channelCount":1,"durationS":1.000000,"samplesKey":"c:h1#0","decodedBytes":176400}
 ```
+
+Shared samples (F-0107): the decoded channel does not depend on the analysis params, so every
+analysis of one content and channel reads ONE refcounted copy. The optional request field
+`tileContentHash` names the content; with it the copy is `samplesKey = "c:<tileContentHash>#<channel>"`
+and a second `open-analysis` of the same content decodes nothing; without it the analysis gets a copy of
+its own (`"u:<n>"`). `decodedBytes` is what all copies held by the worker cost right now, each shared
+copy counted once — the host's memory budget counts by `samplesKey`. A `windowOverride` sibling
+(`get-tile`) reads its base's current copy.
 
 `fftLength`, `zeroPaddingFactor` and `channelCount` are part of the response: with
 `zeroPaddingFactor = z`, `fftLength = windowSize * z` and `binCount = fftLength / 2 + 1`,
@@ -288,5 +296,6 @@ Response:
 - Repeated overlapping `get-tile` requests now reuse product-local viewport-cache rules derived from Audacity `SpecCache` (`Matches`, `findCorrection`, `fillWhere`) to avoid recomputing unchanged frame rows.
 - The first concrete AVTX product hook is `MDCT/IMDCT` exposure through `aux-transform`, and the first higher-level AVTX product capability is `mdct-edit-preview`; `DCT/DST` ride on the same auxiliary request surface, but FFTW remains the primary spectral/query backend.
 - Accepted `open-analysis` `input` formats: **WAV** (RIFF/RF64, PCM16 / float32; dependency-free reader) plus **flac**, **ogg/vorbis**, **mp3**, and **opus**, decoded via the bundled uos DLLs (`SpectrumCoreAudioReader`; worker audio-formats plan). Format is detected by content (magic bytes) with an extension fallback. flac is lossless (bit-exact to the equivalent WAV); ogg/mp3/opus are lossy. The decoder DLLs load lazily, so WAV-only use needs no DLLs. opus is decoded at 48 kHz.
+- `patch-analysis` (incremental-resynth IR8.1: `analysisId`, `input` — the rendered stretch, `startSample`, `tileContentHash` — the NEW version) overwrites a stretch of an open analysis's samples and of its `windowOverride` siblings. The samples are shared, so the write is copy-on-write by version (F-0107, SWR-D13): the patched copy is `samplesKey = "p:<tileContentHash>#<channel>"`; an analysis already there writes in place; one whose version's copy already exists joins it; the sole holder of a copy writes in place and renames it; otherwise the copy is duplicated first. Analyses of the old version keep their samples. The response echoes `samplesKey` and `decodedBytes` next to `startSample`, `sampleCount`, `analysesPatched`.
 - Raster-only `showspectrumpic` options such as `size`, `slide`, `color`, `rotation`, `legend`, `opacity`, and `fps` are intentionally out of scope for this contract.
 - This is a proof-of-shape artifact, not the final shipping worker protocol.

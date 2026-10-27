@@ -445,6 +445,9 @@ begin
   Write(',"binCount":', AAnalysis.SpectrumSize);
   Write(',"channelCount":', AAnalysis.Channels);
   Write(',"durationS":', JsonFloat(AAnalysis.DurationSec));
+  { F-0107 (SWR-D12): which decoded copy this analysis shares, and what all copies cost now. }
+  Write(',"samplesKey":"', EscapeJson(AAnalysis.SamplesKey), '"');
+  Write(',"decodedBytes":', DecodedSamplesBytes);
   Write('}');
   WriteLn;
   Flush(Output);
@@ -1094,14 +1097,16 @@ begin
   { Not cached yet -> build a lazy sibling with the override window. Inherit the BASE hop
     so the sibling's frame grid has the SAME density as the base: same column/FFT count per
     tile (no slowdown), but each FFT is over the smaller override window (~cheaper AND sharper
-    in time). Clamp hop to the window so a small override window never leaves gaps. Decode is
-    cached (SF11.7), so creation is cheap. }
+    in time). Clamp hop to the window so a small override window never leaves gaps. The sibling
+    shares the base's decoded samples (F-0107), so creation decodes nothing. }
   Config := ABase.Config;
   Config.WindowSize := AWindowOverride;
   Config.HopSize := ABase.HopSize;
   if Config.HopSize > AWindowOverride then Config.HopSize := AWindowOverride;
   if Config.HopSize < 1 then Config.HopSize := 1;
-  Sib := TFftwAnalysis.Create(Config);
+  { F-0107 (SWR-D12): the base's CURRENT samples — after a patch the input file is the old
+    version, and a fresh decode of it would show the audio from before the edit. }
+  Sib := TFftwAnalysis.Create(Config, ABase.SamplesKey);
   Inc(TileCacheAnalysisToken);
   SetLength(Siblings, Length(Siblings) + 1);
   Siblings[High(Siblings)].BaseId := ABase.AnalysisId;
@@ -1358,7 +1363,9 @@ begin
     if JsonHas(AObj, 'mode') then
       Config.ChannelMode := ParseAnalysisChannelMode(JsonString(AObj, 'mode', ''));
 
-    NewAnalysis := TFftwAnalysis.Create(Config);
+    { F-0107 (SWR-D12): every analysis of this content and channel shares one decode. }
+    NewAnalysis := TFftwAnalysis.Create(Config,
+      ContentSamplesKey(JsonString(AObj, 'tileContentHash', ''), Config.ChannelIdx));
     // Keep previously-opened analyses (concurrent stereo L/R); register this one.
     Current := NewAnalysis;
     NewAnalysis := nil;
@@ -1797,8 +1804,10 @@ end;
   carry no phase discontinuity) and patches it in here. The analysisId, and therefore every tile the
   client already holds, survives.
 
-  The SF17.4 override siblings decode the same input with a different window, so they are patched
-  too — otherwise sharp (high-zoom) tiles would keep showing the pre-edit audio. }
+  The SF17.4 override siblings analyse the same samples with a different window, so they are
+  patched too — otherwise sharp (high-zoom) tiles would keep showing the pre-edit audio. Since
+  F-0107 they share the base's copy: the base's patch moves the samples to the new version's copy
+  and the sibling's patch joins it there (case 2 of PatchSamples). }
 procedure HandlePatchAnalysis(AObj: TJSONObject);
 var
   AnalysisId: string;
@@ -1828,19 +1837,23 @@ begin
   else
     StartSample := Round(JsonFloatValue(AObj, 'startSec', 0) * Base.SampleRate);
 
-  Written := Base.PatchSamples(PatchPath, StartSample);
+  { F-0107 (SWR-D13): the samples are shared — the write goes to the copy of the NEW version, and
+    every analysis still on the old one keeps its samples. }
+  ContentHash := JsonString(AObj, 'tileContentHash', '');
+  Written := Base.PatchSamples(PatchPath, StartSample,
+    PatchSamplesKey(ContentHash, Base.ChannelIdx));
   Patched := 1;
   for I := 0 to High(Siblings) do
     if Siblings[I].BaseId = AnalysisId then
     begin
-      Siblings[I].AnalysisObj.PatchSamples(PatchPath, StartSample);
+      Siblings[I].AnalysisObj.PatchSamples(PatchPath, StartSample,
+        PatchSamplesKey(ContentHash, Siblings[I].AnalysisObj.ChannelIdx));
       Inc(Patched);
     end;
 
   { The persistent coarse-tile cache is keyed by content hash, so handing over the NEW hash retires
     every stale entry at once — no scan, no deletion. The in-memory tile cache has no such key and
     is dropped wholesale; recomputing it is what the client is asking for anyway. }
-  ContentHash := JsonString(AObj, 'tileContentHash', '');
   if ContentHash <> '' then
   begin
     Base.TileContentHash := ContentHash;
@@ -1855,6 +1868,8 @@ begin
   Write(',"startSample":', StartSample);
   Write(',"sampleCount":', Written);
   Write(',"analysesPatched":', Patched);
+  Write(',"samplesKey":"', EscapeJson(Base.SamplesKey), '"');
+  Write(',"decodedBytes":', DecodedSamplesBytes);
   Write('}');
   WriteLn;
   Flush(Output);
