@@ -77,6 +77,15 @@ if exist "%UOS_DLL_DIR%\libogg.dll"         copy /Y "%UOS_DLL_DIR%\libogg.dll"  
 
 echo Build succeeded: ..\build\win64\SpectrumCoreFftwWorkerProbe.exe
 
+rem CBW-D2 (plan contract-bundle-warn): the contract suite builds with SPECTRUMCORE_SKIP_BUNDLE=1 and
+rem runs bundle-worker.ps1 itself, so a host copy held by a running server is a WARN of the suite, not
+rem a failed build. A build by hand (variable unset) still fails loudly below, as before.
+if "%SPECTRUMCORE_SKIP_BUNDLE%"=="1" (
+    echo bundle skipped ^(SPECTRUMCORE_SKIP_BUNDLE=1^)
+    popd
+    exit /b 0
+)
+
 rem WP-D3: the copies under the hosts are sync-only; keep them in step with every rebuild.
 rem GCY5.3 (plan gnauralcity, GCY-D36): bundle-worker.ps1 itself picks the destinations -- every host
 rem of the workspace's ..\..\hosts.json; without a registry the old single MindWaveCore\server, and

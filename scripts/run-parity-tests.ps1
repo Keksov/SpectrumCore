@@ -291,6 +291,7 @@ function Assert-WorkerResponse($resp, [string]$ctx, [string[]]$keys, $failList) 
 function Invoke-ContractSuite {
     Write-Head 'suite: contract'
     $fail = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
     $total = 0
     # CT-D10: every cross-check block this suite is supposed to run, declared up front.
     # Each block calls Complete-Block once it reaches a verdict; a block that silently stops
@@ -311,9 +312,26 @@ function Invoke-ContractSuite {
     if (-not (Test-Path -LiteralPath $bat)) {
         $fail.Add("worker build script missing: $bat")
     } else {
-        & $bat 2>&1 | ForEach-Object { Write-Host $_ }
-        $bc = $LASTEXITCODE
-        if ($bc -ne 0) { $fail.Add("worker build failed (exit $bc)") }
+        # CBW-D2 (plan contract-bundle-warn, F-0114): build and bundle are two outcomes. The batch file
+        # only builds here; the sync into the hosts runs below and its failure (a host's server holding
+        # its copy of the exe) is a WARN, never a failed suite — the blocks check build\win64, not a copy.
+        $prevSkip = $env:SPECTRUMCORE_SKIP_BUNDLE
+        $env:SPECTRUMCORE_SKIP_BUNDLE = '1'
+        try {
+            & $bat 2>&1 | ForEach-Object { Write-Host $_ }
+            $bc = $LASTEXITCODE
+        } finally {
+            $env:SPECTRUMCORE_SKIP_BUNDLE = $prevSkip
+        }
+        if ($bc -ne 0) {
+            $fail.Add("worker build failed (exit $bc)")
+        } else {
+            try {
+                & (Join-Path $ScriptDir 'bundle-worker.ps1')
+            } catch {
+                $warnings.Add('WARN bundle sync failed: ' + ($_.Exception.Message -replace '^bundle sync failed for: ', ''))
+            }
+        }
     }
 
     if (($fail.Count -eq 0) -and (Test-Path -LiteralPath $exe)) {
@@ -693,7 +711,7 @@ function Invoke-ContractSuite {
     $total++; Assert-BlocksExecuted $blocks $fail
 
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
-    return (New-SuiteResult 'contract' $status ($total - $fail.Count) $total $fail $null)
+    return (New-SuiteResult 'contract' $status ($total - $fail.Count) $total $fail ([pscustomobject]@{ warnings = @($warnings) }))
 }
 
 # --- golden suite -----------------------------------------------------------
@@ -1040,12 +1058,18 @@ foreach ($r in $results) {
     $summary.Add(('{0,-11} {1,-8} {2}/{3}{4}' -f $r.suite, $r.status, $r.pass, $r.total, $tag))
     foreach ($f in @($r.failures)) { $summary.Add("    - $f") }
 }
+# CBW-D2: a suite's WARN lines (contract: a failed bundle sync) close the summary, in place of the blank
+# line before 'results:' — night-run keeps the last three lines of a step, and the WARN has to be seen.
+$warnLines = @(foreach ($r in $results) {
+    if (($null -ne $r.extra) -and ($r.extra.PSObject.Properties.Name -contains 'warnings')) { @($r.extra.warnings) }
+})
+foreach ($w in $warnLines) { $summary.Add($w) }
 $summaryText = ($summary -join [Environment]::NewLine)
 Set-Content -LiteralPath (Join-Path $ResultsDir 'summary.txt') -Value $summaryText -Encoding UTF8
 
 Write-Head 'summary'
 Write-Info $summaryText
-Write-Info ''
+if ($warnLines.Count -eq 0) { Write-Info '' }
 Write-Info "results: $ResultsDir"
 
 $blockingFailed = @($results | Where-Object { ($_.status -eq 'fail') -and $_.blocking })
