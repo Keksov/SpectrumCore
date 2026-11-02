@@ -11,6 +11,11 @@
 
   Destinations (GCY5.3, plan gnauralcity, GCY-D36 -- every host of the workspace gets the worker):
     -DestDir <dir>      exactly that folder, nothing else (as before GCY5.3);
+    SPECTRUMCORE_BUNDLE_DESTDIR=<dir>
+                        (no -DestDir; plan contract-bundle-warn, CBW-D3) exactly that folder, labelled
+                        SPECTRUMCORE_BUNDLE_DESTDIR; hosts.json is not read. An explicit -DestDir wins;
+                        an empty value counts as unset. The override is announced by a NOTE line, so a
+                        value left behind in a developer's environment does not redirect a sync silently;
     no -DestDir         <serverDir>/vendor/spectrumcore/<platform> of EVERY host listed in the
                         workspace's host registry ../hosts.json (GCY-D32); a host whose server folder
                         is not there (its repo not cloned) is skipped with a NOTE line;
@@ -38,8 +43,12 @@ if (-not $SourceDir) { $SourceDir = Join-Path $repoRoot ("build/{0}" -f $Platfor
 # --- destinations ----------------------------------------------------------------------------------
 # Each: @{ label; dir }. Resolved before anything is copied, so a broken registry copies nothing.
 $destinations = @()
+$envDestDir = $env:SPECTRUMCORE_BUNDLE_DESTDIR
 if ($DestDir) {
   $destinations += @{ label = 'explicit -DestDir'; dir = $DestDir }
+} elseif ($envDestDir) {
+  Write-Host ("NOTE: SPECTRUMCORE_BUNDLE_DESTDIR is set - syncing only into {0}; the host registry is not read" -f $envDestDir)
+  $destinations += @{ label = 'SPECTRUMCORE_BUNDLE_DESTDIR'; dir = $envDestDir }
 } else {
   $hostsPath = Join-Path $workspaceRoot 'hosts.json'
   if (Test-Path -LiteralPath $hostsPath -PathType Leaf) {
