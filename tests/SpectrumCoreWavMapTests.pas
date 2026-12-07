@@ -13,9 +13,9 @@ program SpectrumCoreWavMapTests;
      the file once; the last release unmaps; a mapped file can be deleted and is still read.
   3. Analysis. For the repo fixtures, an analysis reading the mapped WAV equals the one reading
      the decoded copy bit for bit in every data mode (magnitude, phase, uphase, pitch,
-     reassignment): EnsureRange, EnsureColumns, EnsureColumnsMaxPooled, ComputePeaks; a patch of a
-     mapped analysis equals the patch of the copy, and a second analysis sharing the old version
-     stays mapped and unpatched; decodedBytes counts private copies only.
+     reassignment): EnsureRange, EnsureColumns, EnsureColumnsMaxPooled, ComputePeaks. WMM1.2: a patch
+     of a mapped analysis is an overlay: its spectrum is the full open of the patched WAV in every
+     copy-on-write case, private memory grows by the patch; the overlay matches an array model.
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -604,71 +604,273 @@ begin
   Ok('analyses closed: nothing mapped, no copies', (WavMapCount = 0) and (DecodedSamplesBytes = Before));
 end;
 
-procedure TestPatch;
+{ The WAV ASrc with AChunk (a PCM16 payload of the same layout) written over frames from AStartFrame. }
+function SpliceWav(const ASrc, ADst: string; AStartFrame: Int64; const AChunk: TBytes): Boolean;
 var
-  Fixture, PatchPath: string;
+  M: TMemoryStream;
+  F: File;
+  Info: TWavInfo;
+begin
+  WavOpen(ASrc, F, Info);
+  CloseFile(F);
+  Result := Info.Format = wfPCM16;
+  M := TMemoryStream.Create;
+  try
+    M.LoadFromFile(ASrc);
+    M.Position := Info.DataOffset + AStartFrame * Info.BytesPerFrame;
+    M.WriteBuffer(AChunk[0], Length(AChunk));
+    M.SaveToFile(ADst);
+  finally
+    M.Free;
+  end;
+end;
+
+function SpectrumDiff(A, B: TFftwAnalysis): Integer;
+begin
+  A.EnsureRange(0, A.FrameCount);
+  B.EnsureRange(0, B.FrameCount);
+  Result := CountMatrixDiff(A, B, A.FrameCount);
+end;
+
+{ WMM1.2 (WMM-D3): the patch of a mapped analysis is an overlay — its spectrum is the full open of the
+  patched WAV, bit for bit, in every case of the copy-on-write; private memory grows by the patch. }
+procedure TestPatch;
+const
+  CH = 1;
+var
+  Fixture, Chunk1, Chunk2, Truth1Path, Truth2Path: string;
   Info: TWavInfo;
   F: File;
   S: TWavSpec;
-  D: TBytes;
-  Copy, Mapped, Other, Fresh: TFftwAnalysis;
+  D1, D2: TBytes;
+  Sole, A, B, Old, Fresh, Truth1, Truth2, CopyA, CopyB: TFftwAnalysis;
+  Before, Grown: Int64;
   N: Integer;
-  Written: Int64;
+
+  function Open(const APath, AKey: string; AMap: Boolean): TFftwAnalysis;
+  begin
+    Result := TFftwAnalysis.Create(Cfg(APath, admMagnitude, 2048, 512, 1, CH), AKey, AMap);
+  end;
+
 begin
-  WriteLn('-- patch of a mapped analysis --');
+  WriteLn('-- patch of a mapped analysis: overlay (WMM1.2) --');
   Fixture := FixturesDir + 'stereo_440_880_1s.wav';
   WavOpen(Fixture, F, Info);
   CloseFile(F);
   S := Spec(1, Info.Channels, 16);
   S.SampleRate := Info.SampleRate;
-  D := Pcm16Payload(4000, Info.Channels, 11);
-  PatchPath := TempDir + 'patch.wav';
-  WriteWav(PatchPath, S, @D[0], Length(D));
+  D1 := Pcm16Payload(4000, Info.Channels, 11);
+  D2 := Pcm16Payload(3000, Info.Channels, 12);
+  Chunk1 := TempDir + 'chunk1.wav';
+  WriteWav(Chunk1, S, @D1[0], Length(D1));
+  Chunk2 := TempDir + 'chunk2.wav';
+  WriteWav(Chunk2, S, @D2[0], Length(D2));
+  Truth1Path := TempDir + 'truth1.wav';
+  Truth2Path := TempDir + 'truth2.wav';
+  Ok('fixture is PCM16 (the patched WAV is spliced by bytes)', SpliceWav(Fixture, Truth1Path, 10000, D1));
+  { the second patch overlaps the first: frames 12500..15500 over 10000..14000 }
+  SpliceWav(Truth1Path, Truth2Path, 12500, D2);
 
-  Copy := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 1), ContentSamplesKey('copy', 1));
-  Mapped := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 1), ContentSamplesKey('map', 1), True);
-  Other := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 1), ContentSamplesKey('map', 1), True);
-  Fresh := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 1));
+  Before := DecodedSamplesBytes;
+  Truth1 := Open(Truth1Path, '', False);
+  Truth2 := Open(Truth2Path, '', False);
+  Fresh := Open(Fixture, '', False);
+  Before := DecodedSamplesBytes; { the three reference copies above are not part of the growth }
   try
-    Ok('two analyses share one mapped source', Mapped.IsMapped and Other.IsMapped and (WavMapCount = 1));
-    Written := Copy.PatchSamples(PatchPath, 10000, PatchSamplesKey('copy2', 1));
-    Ok('copy patched', Written = 4000);
-    Written := Mapped.PatchSamples(PatchPath, 10000, PatchSamplesKey('map2', 1));
-    Ok('mapped patched', Written = 4000);
-    Ok('the patched analysis now holds a private copy (WMM1.1; overlay is WMM1.2)', not Mapped.IsMapped);
-    Ok('the other analysis of the old version stays mapped', Other.IsMapped);
-    Copy.EnsureRange(0, Copy.FrameCount);
-    Mapped.EnsureRange(0, Mapped.FrameCount);
-    N := CountMatrixDiff(Copy, Mapped, Copy.FrameCount);
-    Ok(Format('patched mapped = patched copy, bitwise (%d differ)', [N]), N = 0);
-    Other.EnsureRange(0, Other.FrameCount);
-    Fresh.EnsureRange(0, Fresh.FrameCount);
-    N := CountMatrixDiff(Other, Fresh, Other.FrameCount);
-    Ok(Format('the old version does not see the patch (%d differ from a fresh open)', [N]), N = 0);
-    N := CountMatrixDiff(Other, Mapped, Other.FrameCount);
-    Ok(Format('and the patch did change the spectrum (%d cells)', [N]), N > 0);
+    { 1. The sole holder (case 3): the mapping becomes an overlay in place. }
+    Sole := Open(Fixture, ContentSamplesKey('s', CH), True);
+    try
+      Sole.PatchSamples(Chunk1, 10000, PatchSamplesKey('s2', CH));
+      Grown := DecodedSamplesBytes - Before;
+      Ok(Format('sole holder: still mapped, private memory +%d bytes (the patch: 4000 x 4 = 16000)', [Grown]),
+        Sole.IsMapped and (Grown = 4000 * 4));
+      N := SpectrumDiff(Sole, Truth1);
+      Ok(Format('sole holder: spectrum = full open of the patched WAV (%d differ)', [N]), N = 0);
+    finally
+      Sole.Free;
+    end;
+    Ok('sole holder closed: its overlay and mapping are gone', (WavMapCount = 0) and (DecodedSamplesBytes = Before));
+
+    { 2. Shared with other analyses of the old version (case 4): a new overlay on the same mapping. }
+    A := Open(Fixture, ContentSamplesKey('t', CH), True);
+    B := Open(Fixture, ContentSamplesKey('t', CH), True);
+    Old := Open(Fixture, ContentSamplesKey('t', CH), True);
+    try
+      A.PatchSamples(Chunk1, 10000, PatchSamplesKey('t2', CH));
+      Grown := DecodedSamplesBytes - Before;
+      Ok(Format('shared: +%d bytes (the patch only), one mapping (%d)', [Grown, WavMapCount]),
+        (Grown = 4000 * 4) and (WavMapCount = 1) and A.IsMapped);
+      N := SpectrumDiff(A, Truth1);
+      Ok(Format('shared: the patched analysis = full open of the patched WAV (%d differ)', [N]), N = 0);
+      N := SpectrumDiff(B, Fresh);
+      Ok(Format('shared: another analysis of the old version does not see the patch (%d differ)', [N]), N = 0);
+      N := SpectrumDiff(B, A);
+      Ok(Format('shared: control - the patch changes the spectrum (%d cells)', [N]), N > 0);
+
+      { 3. The second analysis of the same new version (case 2): joins the overlay, no new memory. }
+      B.PatchSamples(Chunk1, 10000, PatchSamplesKey('t2', CH));
+      Grown := DecodedSamplesBytes - Before;
+      Ok(Format('same version: B joins A''s overlay (+%d bytes, keys %s = %s)', [Grown, B.SamplesKey, A.SamplesKey]),
+        (Grown = 4000 * 4) and (B.SamplesKey = A.SamplesKey));
+      N := SpectrumDiff(B, Truth1);
+      Ok(Format('same version: B = full open of the patched WAV (%d differ)', [N]), N = 0);
+      N := SpectrumDiff(Old, Fresh);
+      Ok(Format('same version: the old version still unpatched (%d differ)', [N]), N = 0);
+
+      { 4. A second, overlapping patch of a shared overlay (case 4 on an overlay): a clone with the
+        merged stretch 10000..15500; B keeps the first version. }
+      A.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
+      Grown := DecodedSamplesBytes - Before;
+      Ok(Format('second patch: +%d bytes (B''s overlay 16000 + A''s merged 5500 x 4 = 22000)', [Grown]),
+        Grown = 16000 + 22000);
+      N := SpectrumDiff(A, Truth2);
+      Ok(Format('second patch: A = full open of the twice-patched WAV (%d differ)', [N]), N = 0);
+      N := SpectrumDiff(B, Truth1);
+      Ok(Format('second patch: B still the first version (%d differ)', [N]), N = 0);
+      B.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
+      Grown := DecodedSamplesBytes - Before;
+      Ok(Format('second patch: B joins, the first version''s overlay is freed (+%d bytes)', [Grown]), Grown = 22000);
+      { case 1: the same patch again, in place — the same bytes }
+      B.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
+      N := SpectrumDiff(B, Truth2) + SpectrumDiff(A, Truth2);
+      Ok(Format('in place again: A and B = the twice-patched WAV (%d differ), +%d bytes', [N, DecodedSamplesBytes - Before]),
+        (N = 0) and (DecodedSamplesBytes - Before = 22000));
+    finally
+      Old.Free;
+      B.Free;
+      A.Free;
+    end;
+    Ok('all closed: nothing mapped, no overlay', (WavMapCount = 0) and (DecodedSamplesBytes = Before));
+
+    { The old path is unchanged for a decoded copy (a user's file): case 4 copies the channel. }
+    CopyA := Open(Fixture, ContentSamplesKey('c', CH), False);
+    CopyB := Open(Fixture, ContentSamplesKey('c', CH), False);
+    try
+      Grown := DecodedSamplesBytes - Before;
+      CopyA.PatchSamples(Chunk1, 10000, PatchSamplesKey('c2', CH));
+      Grown := DecodedSamplesBytes - Before - Grown;
+      N := SpectrumDiff(CopyA, Truth1);
+      Ok(Format('decoded copy: case 4 still copies the channel (+%d = %d x 4), spectrum = patched WAV (%d differ)',
+        [Grown, CopyA.SampleCount, N]), (Grown = CopyA.SampleCount * 4) and (N = 0) and not CopyA.IsMapped);
+    finally
+      CopyB.Free;
+      CopyA.Free;
+    end;
   finally
     Fresh.Free;
-    Other.Free;
-    Mapped.Free;
-    Copy.Free;
+    Truth2.Free;
+    Truth1.Free;
   end;
+end;
 
-  { sole holder: the mapped source becomes the copy in place (case 3) }
-  Mapped := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 0), '', True);
-  Copy := TFftwAnalysis.Create(Cfg(Fixture, admMagnitude, 2048, 512, 1, 0));
+{ WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
+  disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
+  samples ever patched (stretches are merged, never duplicated); a clone is independent. }
+procedure TestOverlayModel;
+const
+  FRAMES = 20000;
+var
+  S: TWavSpec;
+  D: TBytes;
+  P: string;
+  Info: TWavInfo;
+  Count: Int64;
+  Base: PSingle;
+  Map: PWavMap;
+  O, C: TOverlaySampleSource;
+  Ref, Got, Patch: array of Single;
+  Covered: array of Boolean;
+  X: LongWord;
+  K, I, Len, Diff, BadReads, CoveredCount: Integer;
+  Start: Int64;
+begin
+  WriteLn('-- overlay model --');
+  S := Spec(1, 1, 16);
+  D := Pcm16Payload(FRAMES, 1, 13);
+  P := TempDir + 'overlay_base.wav';
+  WriteWav(P, S, @D[0], Length(D));
+  Base := WavLoadChannel(P, 0, Info, Count);
+  SetLength(Ref, Count);
+  Move(Base^, Ref[0], Count * SizeOf(Single));
+  FreeMem(Base);
+  SetLength(Got, Count);
+  SetLength(Covered, Count);
+  Map := WavMapAcquire(P);
+  O := TOverlaySampleSource.Create(Map, 0);
+  WavMapRelease(Map); { the overlay holds a reference of its own }
+  C := nil;
   try
-    Mapped.PatchSamples(PatchPath, 123, '');
-    Copy.PatchSamples(PatchPath, 123, '');
-    Mapped.EnsureRange(0, Mapped.FrameCount);
-    Copy.EnsureRange(0, Copy.FrameCount);
-    N := CountMatrixDiff(Copy, Mapped, Copy.FrameCount);
-    Ok(Format('sole holder: patched mapped = patched copy (%d differ), unmapped after', [N]),
-      (N = 0) and (not Mapped.IsMapped) and (WavMapCount = 0));
+    X := 777;
+    BadReads := 0;
+    for K := 1 to 300 do
+    begin
+      X := X * 1664525 + 1013904223;
+      Len := 1 + Integer(X shr 8) mod 700;
+      X := X * 1664525 + 1013904223;
+      Start := Int64(X shr 4) mod (Count - Len + 1);
+      SetLength(Patch, Len);
+      for I := 0 to Len - 1 do
+      begin
+        X := X * 1664525 + 1013904223;
+        Patch[I] := (Integer(X shr 9) - (1 shl 22)) / (1 shl 22);
+        Ref[Start + I] := Patch[I];
+        Covered[Start + I] := True;
+      end;
+      O.AddPatch(Start, Len, @Patch[0]);
+      if (K mod 25) = 0 then
+      begin
+        O.Read(0, Count, @Got[0]);
+        for I := 0 to Count - 1 do
+          if not SameBits(Got[I], Ref[I]) then
+          begin
+            Inc(BadReads);
+            Break;
+          end;
+      end;
+    end;
+    O.Read(0, Count, @Got[0]);
+    Diff := 0;
+    for I := 0 to Count - 1 do
+      if not SameBits(Got[I], Ref[I]) then
+        Inc(Diff);
+    CoveredCount := 0;
+    for I := 0 to Count - 1 do
+      if Covered[I] then
+        Inc(CoveredCount);
+    Ok(Format('300 patches: reads = the model (%d differ; %d bad checkpoints)', [Diff, BadReads]),
+      (Diff = 0) and (BadReads = 0));
+    Ok(Format('private bytes %d = 4 x %d samples ever patched; %d stretches', [O.PrivateBytes, CoveredCount, O.PatchCount]),
+      O.PrivateBytes = Int64(CoveredCount) * 4);
+    Diff := 0;
+    for I := 0 to 999 do
+    begin
+      X := X * 1664525 + 1013904223;
+      Start := Int64(X shr 4) mod (Count - 64);
+      O.Read(Start, 64, @Got[0]);
+      for K := 0 to 63 do
+        if not SameBits(Got[K], Ref[Start + K]) then
+          Inc(Diff);
+    end;
+    Ok(Format('1000 random windows = the model (%d differ)', [Diff]), Diff = 0);
+
+    C := TOverlaySampleSource.CreateCloneOf(O);
+    SetLength(Patch, 100);
+    for I := 0 to 99 do
+      Patch[I] := 0.125;
+    C.AddPatch(500, 100, @Patch[0]);
+    O.Read(0, Count, @Got[0]);
+    Diff := 0;
+    for I := 0 to Count - 1 do
+      if not SameBits(Got[I], Ref[I]) then
+        Inc(Diff);
+    Ok(Format('a clone''s patch leaves the original alone (%d differ)', [Diff]), Diff = 0);
+    C.Read(500, 100, @Got[0]);
+    Ok('the clone reads its own patch', SameBits(Got[0], 0.125) and SameBits(Got[99], 0.125));
   finally
-    Copy.Free;
-    Mapped.Free;
+    C.Free;
+    O.Free;
   end;
+  Ok('overlays freed: the mapping is gone', WavMapCount = 0);
 end;
 
 { ---------- 4. a large WAV ---------- }
@@ -752,6 +954,7 @@ begin
     TestRegistry;
     TestAnalysisEquivalence;
     TestPatch;
+    TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));
   except

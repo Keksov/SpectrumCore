@@ -58,6 +58,8 @@ type
 function WavMapAcquire(const APath: string): PWavMap;
 { Give back one reference; the last one unmaps the view and closes the file. }
 procedure WavMapRelease(AMap: PWavMap);
+{ WMM1.2: one more reference to a mapping already held (a patch overlay reads the same view). }
+procedure WavMapAddRef(AMap: PWavMap);
 { Bytes of audio data in the views held right now, each file counted once. }
 function WavMappedBytes: Int64;
 { Number of files mapped right now. }
@@ -248,6 +250,12 @@ begin
   UnmapFile(AMap);
 {$ENDIF}
   Dispose(AMap);
+end;
+
+procedure WavMapAddRef(AMap: PWavMap);
+begin
+  if AMap <> nil then
+    Inc(AMap^.RefCount);
 end;
 
 function WavMappedBytes: Int64;

@@ -184,6 +184,11 @@ type
         4. otherwise — copy, write, register the copy under ATargetKey.
       Analyses of the old version keep their samples untouched. Empty ATargetKey: never shared.
 
+      wav-memory-map WMM1.2 (WMM-D3): for a MAPPED channel "copy" is an overlay — the same mapping
+      plus the patched stretches in buffers of their own (TOverlaySampleSource): private memory grows
+      by the patch, not by the channel. A patched overlay is patched in place (1, 3) or cloned with
+      its patches only (4). A decoded copy (a user's file) keeps the copy-on-write above.
+
       Returns the number of samples written. }
     function PatchSamples(const APatchPath: string; ADestStartSample: Int64;
       const ATargetKey: string = ''): Int64;
@@ -1037,21 +1042,22 @@ var
   PatchSampleCount: Int64;
   PatchBuf: PSingle;
 
-  { WMM1.1: the entry AIdx, held by THIS analysis alone, as a private copy — a mapped channel is
-    materialized (the file is never written). Only for a sole holder: another analysis would keep
-    a pointer to the freed source. The overlay that avoids this copy is WMM1.2. }
-  procedure MakeSoleEntryWritable(AIdx: Integer);
-  var
-    Copy: TSampleSource;
+  { wav-memory-map WMM1.2 (WMM-D3): a writable source of the same samples as ASource — the patched
+    version of a mapped channel is an overlay on the same mapping (no copy of the channel), of an
+    overlay its clone (copies of the patches only), of a decoded copy a copy (the old path: a user's
+    file, not mapped). }
+  function WritableDuplicate(ASource: TSampleSource): TSampleSource;
   begin
-    if GSharedSamples[AIdx].Source is TCopySampleSource then
-      Exit;
-    Copy := TCopySampleSource.CreateCopyOf(GSharedSamples[AIdx].Source);
-    GSharedSamples[AIdx].Source.Free;
-    GSharedSamples[AIdx].Source := Copy;
+    if ASource is TMappedSampleSource then
+      Result := TOverlaySampleSource.Create(TMappedSampleSource(ASource).Map,
+        TMappedSampleSource(ASource).Channel)
+    else if ASource is TOverlaySampleSource then
+      Result := TOverlaySampleSource.CreateCloneOf(TOverlaySampleSource(ASource))
+    else
+      Result := TCopySampleSource.CreateCopyOf(ASource);
   end;
 
-  { SWR-D13: make FSource a copy this analysis may write as version TargetKey (see the interface). }
+  { SWR-D13: make FSource a source this analysis may write as version TargetKey (see the interface). }
   procedure TakeSamplesForWrite;
   var
     TargetKey: string;
@@ -1061,8 +1067,8 @@ var
     TargetKey := ATargetKey;
     if TargetKey = '' then
       TargetKey := PrivateSamplesKey;
-    { Cases 1 and 2 meet a TargetKey entry, and only cases 3 and 4 below make one — always a
-      private copy, so these two never see a mapped source (checked after the call). }
+    { Cases 1 and 2 meet a TargetKey entry, and only cases 3 and 4 below make one — always a copy
+      or an overlay, never the bare mapping (checked after the call). }
     if FSamplesKey = TargetKey then
       Exit; { 1 }
     Idx := SharedSamplesIndex(TargetKey);
@@ -1086,14 +1092,21 @@ var
       raise Exception.CreateFmt('patch-analysis: samples %s are not registered', [FSamplesKey]);
     if GSharedSamples[Idx].RefCount = 1 then
     begin
-      MakeSoleEntryWritable(Idx); { 3 }
+      { 3. The sole holder: a copy or an overlay is written in place; the bare mapping is swapped for
+        an overlay on it (safe — no other analysis points at this source). }
+      if GSharedSamples[Idx].Source is TMappedSampleSource then
+      begin
+        Dup := WritableDuplicate(GSharedSamples[Idx].Source);
+        GSharedSamples[Idx].Source.Free;
+        GSharedSamples[Idx].Source := Dup;
+      end;
       FSource := GSharedSamples[Idx].Source;
       GSharedSamples[Idx].Key := TargetKey;
       FSamplesKey := TargetKey;
       Exit;
     end;
     { 4 }
-    Dup := TCopySampleSource.CreateCopyOf(FSource);
+    Dup := WritableDuplicate(FSource);
     SharedSamplesAdd(TargetKey, Dup);
     SharedSamplesRelease(FSamplesKey);
     FSource := Dup;
@@ -1129,11 +1142,20 @@ begin
         [ADestStartSample, ADestStartSample + PatchSampleCount, FSampleCount]);
 
     TakeSamplesForWrite;
-    if not (FSource is TCopySampleSource) then
-      raise Exception.CreateFmt('patch-analysis: samples %s are not a private copy', [FSamplesKey]);
-    if PatchSampleCount > 0 then
-      Move(PatchBuf^, (TCopySampleSource(FSource).Samples + ADestStartSample)^,
-        PatchSampleCount * SizeOf(Single));
+    if FSource is TCopySampleSource then
+    begin
+      if PatchSampleCount > 0 then
+        Move(PatchBuf^, (TCopySampleSource(FSource).Samples + ADestStartSample)^,
+          PatchSampleCount * SizeOf(Single));
+    end
+    else if FSource is TOverlaySampleSource then
+    begin
+      if PatchSampleCount > High(Integer) then
+        raise Exception.CreateFmt('patch-analysis: patch of %d samples is too long', [PatchSampleCount]);
+      TOverlaySampleSource(FSource).AddPatch(ADestStartSample, Integer(PatchSampleCount), PatchBuf);
+    end
+    else
+      raise Exception.CreateFmt('patch-analysis: samples %s are not writable', [FSamplesKey]);
     Result := PatchSampleCount;
   finally
     FreeMem(PatchBuf);

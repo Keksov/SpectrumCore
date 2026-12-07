@@ -69,6 +69,37 @@ type
     procedure Read(AStart: Int64; ACount: Integer; ADest: PSingle); override;
     function PrivateBytes: Int64; override;
     function IsMapped: Boolean; override;
+    property Map: PWavMap read FMap;
+    property Channel: Integer read FChannel;
+  end;
+
+  { wav-memory-map WMM1.2 (WMM-D3): a patched version of a mapped channel — the mapping of the base
+    plus the patched stretches in buffers of their own, sorted and disjoint (a new patch is merged
+    with every stretch it touches). Reads are the base with the stretches laid over it, so private
+    memory grows by the patched length, not by the channel. The overlay holds its own reference to
+    the mapping: it outlives the analyses of the base version. }
+  TOverlayPatch = record
+    Start: Int64;
+    Count: Integer;
+    Samples: PSingle;
+  end;
+
+  TOverlaySampleSource = class(TSampleSource)
+  private
+    FBase: TMappedSampleSource;
+    FPatches: array of TOverlayPatch;
+  public
+    { An overlay with no patches over AMap's channel AChannel (adds its own reference to AMap). }
+    constructor Create(AMap: PWavMap; AChannel: Integer);
+    { The same base and a copy of every patch of AOther. }
+    constructor CreateCloneOf(AOther: TOverlaySampleSource);
+    destructor Destroy; override;
+    { Lay ACount samples of ASamples over [AStart, AStart + ACount). }
+    procedure AddPatch(AStart: Int64; ACount: Integer; ASamples: PSingle);
+    procedure Read(AStart: Int64; ACount: Integer; ADest: PSingle); override;
+    function PrivateBytes: Int64; override;
+    function IsMapped: Boolean; override;
+    function PatchCount: Integer;
   end;
 
   TSampleBlockReader = class
@@ -224,6 +255,152 @@ end;
 function TMappedSampleSource.IsMapped: Boolean;
 begin
   Result := True;
+end;
+
+{ TOverlaySampleSource }
+
+constructor TOverlaySampleSource.Create(AMap: PWavMap; AChannel: Integer);
+begin
+  inherited Create;
+  WavMapAddRef(AMap);
+  FBase := TMappedSampleSource.Create(AMap, AChannel);
+  FInfo := FBase.Info;
+  FSampleCount := FBase.SampleCount;
+end;
+
+constructor TOverlaySampleSource.CreateCloneOf(AOther: TOverlaySampleSource);
+var
+  I: Integer;
+begin
+  Create(AOther.FBase.Map, AOther.FBase.Channel);
+  SetLength(FPatches, Length(AOther.FPatches));
+  for I := 0 to High(FPatches) do
+  begin
+    FPatches[I] := AOther.FPatches[I];
+    FPatches[I].Samples := GetMem(Int64(FPatches[I].Count) * SizeOf(Single));
+    Move(AOther.FPatches[I].Samples^, FPatches[I].Samples^, Int64(FPatches[I].Count) * SizeOf(Single));
+  end;
+end;
+
+destructor TOverlaySampleSource.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FPatches) do
+    FreeMem(FPatches[I].Samples);
+  SetLength(FPatches, 0);
+  FBase.Free; { releases this overlay's reference to the mapping }
+  inherited Destroy;
+end;
+
+procedure TOverlaySampleSource.AddPatch(AStart: Int64; ACount: Integer; ASamples: PSingle);
+var
+  I, First, Last, J, Removed: Integer;
+  NewEnd, UnionStart, UnionEnd: Int64;
+  Buf: PSingle;
+begin
+  if ACount <= 0 then
+    Exit;
+  if (AStart < 0) or (AStart + ACount > FSampleCount) then
+    raise Exception.CreateFmt('overlay: patch [%d, %d) outside the channel (%d samples)',
+      [AStart, AStart + ACount, FSampleCount]);
+  NewEnd := AStart + ACount;
+  { The stretches the new one overlaps or touches: contiguous in the sorted, disjoint list. }
+  First := -1;
+  Last := -1;
+  for I := 0 to High(FPatches) do
+    if (FPatches[I].Start <= NewEnd) and (FPatches[I].Start + FPatches[I].Count >= AStart) then
+    begin
+      if First < 0 then
+        First := I;
+      Last := I;
+    end;
+  UnionStart := AStart;
+  UnionEnd := NewEnd;
+  if First >= 0 then
+  begin
+    if FPatches[First].Start < UnionStart then
+      UnionStart := FPatches[First].Start;
+    if FPatches[Last].Start + FPatches[Last].Count > UnionEnd then
+      UnionEnd := FPatches[Last].Start + FPatches[Last].Count;
+  end;
+  if UnionEnd - UnionStart > High(Integer) then
+    raise Exception.Create('overlay: merged patch too long');
+
+  { The merged stretch = what the overlay reads there now, with the new samples written over it. }
+  Buf := GetMem((UnionEnd - UnionStart) * SizeOf(Single));
+  Read(UnionStart, Integer(UnionEnd - UnionStart), Buf);
+  Move(ASamples^, (Buf + (AStart - UnionStart))^, Int64(ACount) * SizeOf(Single));
+
+  if First >= 0 then
+  begin
+    for I := First to Last do
+      FreeMem(FPatches[I].Samples);
+    Removed := Last - First; { First's slot is reused }
+    for J := Last + 1 to High(FPatches) do
+      FPatches[J - Removed] := FPatches[J];
+    SetLength(FPatches, Length(FPatches) - Removed);
+  end
+  else
+  begin
+    First := Length(FPatches);
+    for I := 0 to High(FPatches) do
+      if FPatches[I].Start > AStart then
+      begin
+        First := I;
+        Break;
+      end;
+    SetLength(FPatches, Length(FPatches) + 1);
+    for J := High(FPatches) downto First + 1 do
+      FPatches[J] := FPatches[J - 1];
+  end;
+  FPatches[First].Start := UnionStart;
+  FPatches[First].Count := Integer(UnionEnd - UnionStart);
+  FPatches[First].Samples := Buf;
+end;
+
+procedure TOverlaySampleSource.Read(AStart: Int64; ACount: Integer; ADest: PSingle);
+var
+  I: Integer;
+  Stop, PatchStart, PatchEnd, S, E: Int64;
+begin
+  FBase.Read(AStart, ACount, ADest);
+  Stop := AStart + ACount;
+  for I := 0 to High(FPatches) do
+  begin
+    PatchStart := FPatches[I].Start;
+    PatchEnd := PatchStart + FPatches[I].Count;
+    if PatchEnd <= AStart then
+      Continue;
+    if PatchStart >= Stop then
+      Break;
+    S := PatchStart;
+    if S < AStart then
+      S := AStart;
+    E := PatchEnd;
+    if E > Stop then
+      E := Stop;
+    Move((FPatches[I].Samples + (S - PatchStart))^, (ADest + (S - AStart))^, (E - S) * SizeOf(Single));
+  end;
+end;
+
+function TOverlaySampleSource.PrivateBytes: Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FPatches) do
+    Inc(Result, Int64(FPatches[I].Count) * SizeOf(Single));
+end;
+
+function TOverlaySampleSource.IsMapped: Boolean;
+begin
+  Result := True;
+end;
+
+function TOverlaySampleSource.PatchCount: Integer;
+begin
+  Result := Length(FPatches);
 end;
 
 { TSampleBlockReader }
