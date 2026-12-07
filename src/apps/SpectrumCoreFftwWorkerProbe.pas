@@ -448,6 +448,10 @@ begin
   { F-0107 (SWR-D12): which decoded copy this analysis shares, and what all copies cost now. }
   Write(',"samplesKey":"', EscapeJson(AAnalysis.SamplesKey), '"');
   Write(',"decodedBytes":', DecodedSamplesBytes);
+  { WMM1.1 (WMM-D7): decodedBytes is private memory only; a mapped WAV is counted here instead,
+    each file once. `mapped` — this analysis reads a mapped file (no copy of the channel). }
+  Write(',"mapped":', LowerCase(BoolToStr(AAnalysis.IsMapped, True)));
+  Write(',"mappedBytes":', MappedSamplesBytes);
   Write('}');
   WriteLn;
   Flush(Output);
@@ -1376,7 +1380,12 @@ begin
     end
     else
       SamplesKey := ContentSamplesKey(JsonString(AObj, 'tileContentHash', ''), Config.ChannelIdx);
-    NewAnalysis := TFftwAnalysis.Create(Config, SamplesKey);
+    { wav-memory-map WMM1.1 (WMM-D1/WMM-D4): `mapInput: true` — the host owns this WAV (a render, a
+      chunk): read it through a memory map, not a private copy. Off by default: a user's file is
+      read the old way. A file that does not map (not a plain PCM16/float32 WAV) is decoded as
+      before; the reply's `mapped` says which way it went. }
+    NewAnalysis := TFftwAnalysis.Create(Config, SamplesKey,
+      JsonBooleanValue(AObj, 'mapInput', False));
     // Keep previously-opened analyses (concurrent stereo L/R); register this one.
     Current := NewAnalysis;
     NewAnalysis := nil;
@@ -1881,6 +1890,9 @@ begin
   Write(',"analysesPatched":', Patched);
   Write(',"samplesKey":"', EscapeJson(Base.SamplesKey), '"');
   Write(',"decodedBytes":', DecodedSamplesBytes);
+  { WMM1.1 (WMM-D7): whether the base still reads the mapped file, and the mapped data now. }
+  Write(',"mapped":', LowerCase(BoolToStr(Base.IsMapped, True)));
+  Write(',"mappedBytes":', MappedSamplesBytes);
   Write('}');
   WriteLn;
   Flush(Output);

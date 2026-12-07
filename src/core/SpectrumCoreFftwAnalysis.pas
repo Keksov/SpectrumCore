@@ -19,7 +19,7 @@ unit SpectrumCoreFftwAnalysis;
 interface
 
 uses
-  SysUtils, SpectrumCoreAnalysisConfig;
+  SysUtils, SpectrumCoreAnalysisConfig, SpectrumCoreSampleSource;
 
 type
   { SF24.1: dynamic Single array for waveform peaks. }
@@ -89,9 +89,11 @@ type
       work unchanged. Reassignment stays eager (full matrix). }
     FLazy: Boolean;
     FNeedPhase: Boolean;
-    FSamples: PSingle;
-    { F-0107 (SWR-D12): FSamples is a SHARED copy of the decoded channel, held by this key in the
-      unit's registry — every analysis of the same content and channel reads the same samples. }
+    { wav-memory-map WMM1.1 (WMM-D2): where the channel is read from — a private copy or a mapped
+      WAV; every reader goes through it (TSampleBlockReader), never through a raw pointer.
+      F-0107 (SWR-D12): the source is SHARED, held by FSamplesKey in the unit's registry — every
+      analysis of the same content and channel reads the same samples. Not owned here. }
+    FSource: TSampleSource;
     FSamplesKey: string;
     FWindowLut: array of Single;
     FRangeMag: PSingle;
@@ -120,8 +122,12 @@ type
     procedure DefaultViewBins(out ABinStart, ABinCount: Integer);
   public
     { F-0107 (SWR-D12): ASamplesKey names the decoded channel this analysis shares — ContentSamplesKey
-      for an open, a base analysis' SamplesKey for its sibling. Empty: a copy of its own. }
-    constructor Create(const AConfig: TSpectrumAnalysisConfig; const ASamplesKey: string = '');
+      for an open, a base analysis' SamplesKey for its sibling. Empty: a copy of its own.
+      WMM1.1 (WMM-D1/WMM-D4): AMapInput — read a WAV input through a memory map instead of a private
+      copy (the host asks for it for the WAVs it owns: renders, chunks). Ignored when ASamplesKey is
+      already held: the analysis joins that source as it is. }
+    constructor Create(const AConfig: TSpectrumAnalysisConfig; const ASamplesKey: string = '';
+      AMapInput: Boolean = False);
     destructor Destroy; override;
     { Opt C: ensure [AStart, AStart+ACount) magnitude(+phase) is computed (lazy modes);
       no-op for the eager reassignment path. ClearRange frees the transient buffer. }
@@ -182,6 +188,8 @@ type
     function PatchSamples(const APatchPath: string; ADestStartSample: Int64;
       const ATargetKey: string = ''): Int64;
     property SamplesKey: string read FSamplesKey;
+    { WMM1.1: true while this analysis reads a memory-mapped WAV (no private copy of the channel). }
+    function IsMapped: Boolean;
     property AnalysisId: string read FAnalysisId;
     property InputPath: string read FInputPath;
     property WindowSize: Integer read FWindowSize;
@@ -213,8 +221,12 @@ function ContentSamplesKey(const AContentHash: string; AChannelIdx: Integer): st
 function PatchSamplesKey(const AContentHash: string; AChannelIdx: Integer): string;
 { F-0108 (SRE-D3): whether a copy under AKey is held right now — an open by samplesKey joins it. }
 function SharedSamplesHeld(const AKey: string): Boolean;
-{ F-0107: bytes of decoded samples the registry holds right now, each shared copy counted once. }
+{ F-0107: bytes of decoded samples the registry holds right now, each shared copy counted once.
+  WMM-D7: PRIVATE memory only — copies of the old path (and, from WMM1.2, patch overlays); a mapped
+  channel costs nothing here. }
 function DecodedSamplesBytes: Int64;
+{ WMM-D7: bytes of WAV audio data mapped right now, each file counted once (for the trace). }
+function MappedSamplesBytes: Int64;
 
 implementation
 
@@ -223,6 +235,7 @@ uses
   Math,
   SpectrumCoreWavReader,
   SpectrumCoreAudioReader,
+  SpectrumCoreWavMap,
   SpectrumCoreFftw3f,
   SpectrumCorePitchEac;
 
@@ -231,13 +244,13 @@ uses
   decode — 778 MB apiece, 2.2 GB in the worker for three of them, and the host's budget evicted the
   fourth's sibling. The samples do not depend on the analysis params at all; they are decoded once
   per (content, channel) and refcounted. Only the worker's main thread touches the registry: stdio
-  commands are serial, and the STFT threads only READ samples, inside one command. }
+  commands are serial, and the STFT threads only READ samples, inside one command.
+  WMM1.1: an entry holds a TSampleSource — a decoded copy or a mapped channel (SpectrumCoreWavMap
+  shares one mapping between the two channels of a file). }
 type
   TSharedSamples = record
     Key: string;
-    Samples: PSingle;
-    SampleCount: Int64;
-    Info: TWavInfo;
+    Source: TSampleSource;
     RefCount: Integer;
   end;
 
@@ -283,20 +296,18 @@ begin
   Result := (AKey <> '') and (SharedSamplesIndex(AKey) >= 0);
 end;
 
-procedure SharedSamplesAdd(const AKey: string; ASamples: PSingle; ASampleCount: Int64;
-  const AInfo: TWavInfo);
+procedure SharedSamplesAdd(const AKey: string; ASource: TSampleSource);
 begin
   SetLength(GSharedSamples, Length(GSharedSamples) + 1);
   GSharedSamples[High(GSharedSamples)].Key := AKey;
-  GSharedSamples[High(GSharedSamples)].Samples := ASamples;
-  GSharedSamples[High(GSharedSamples)].SampleCount := ASampleCount;
-  GSharedSamples[High(GSharedSamples)].Info := AInfo;
+  GSharedSamples[High(GSharedSamples)].Source := ASource;
   GSharedSamples[High(GSharedSamples)].RefCount := 1;
 end;
 
-{ The samples under AKey, decoding APath's channel only if nobody holds them yet. nil on failure. }
+{ The samples under AKey, opening APath's channel only if nobody holds them yet — mapped when
+  AMapInput asks for it and the file maps, a decoded copy otherwise. nil on failure. }
 function SharedSamplesAcquire(const AKey, APath: string; AChannelIdx: Integer;
-  out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
+  AMapInput: Boolean): TSampleSource;
 var
   Idx: Integer;
 begin
@@ -304,13 +315,11 @@ begin
   if Idx >= 0 then
   begin
     Inc(GSharedSamples[Idx].RefCount);
-    AInfo := GSharedSamples[Idx].Info;
-    ASampleCount := GSharedSamples[Idx].SampleCount;
-    Exit(GSharedSamples[Idx].Samples);
+    Exit(GSharedSamples[Idx].Source);
   end;
-  Result := AudioLoadChannel(APath, AChannelIdx, AInfo, ASampleCount);
+  Result := OpenSampleSource(APath, AChannelIdx, AMapInput);
   if Result <> nil then
-    SharedSamplesAdd(AKey, Result, ASampleCount, AInfo);
+    SharedSamplesAdd(AKey, Result);
 end;
 
 procedure SharedSamplesRelease(const AKey: string);
@@ -323,7 +332,7 @@ begin
   Dec(GSharedSamples[Idx].RefCount);
   if GSharedSamples[Idx].RefCount > 0 then
     Exit;
-  FreeMem(GSharedSamples[Idx].Samples);
+  GSharedSamples[Idx].Source.Free;
   for J := Idx to High(GSharedSamples) - 1 do
     GSharedSamples[J] := GSharedSamples[J + 1];
   SetLength(GSharedSamples, Length(GSharedSamples) - 1);
@@ -335,7 +344,12 @@ var
 begin
   Result := 0;
   for I := 0 to High(GSharedSamples) do
-    Inc(Result, GSharedSamples[I].SampleCount * SizeOf(Single));
+    Inc(Result, GSharedSamples[I].Source.PrivateBytes);
+end;
+
+function MappedSamplesBytes: Int64;
+begin
+  Result := WavMappedBytes;
 end;
 
 type
@@ -347,7 +361,7 @@ type
   TStftFrameWorker = class(TThread)
   public
     Analysis: TFftwAnalysis;
-    Samples: PSingle;
+    Source: TSampleSource;    { WMM1.1: read through a reader of this thread's own }
     Window: PSingle;
     Plan: TFftwfPlan;
     InBuf: PSingle;
@@ -368,17 +382,27 @@ procedure TStftFrameWorker.Execute;
 var
   A: TFftwAnalysis;
   ColIdx, Index, BinIdx, PadLeft, WinSize, SpecSize, Hop: Integer;
-  FrameOffset: Int64;
+  FrameOffset, Horizon: Int64;
   Mag, Phase: Single;
   MagnitudeDest, PhaseDest, UnwrappedPhaseDest: PSingle;
+  Reader: TSampleBlockReader;
+  Frame: PSingle;
 begin
   ErrorMsg := '';
+  Reader := nil;
   try
     A := Analysis;
     WinSize := A.FWindowSize;
     SpecSize := A.FSpectrumSize;
     Hop := A.FHopSize;
     PadLeft := (A.FFftLength - WinSize) div 2;
+    Reader := TSampleBlockReader.Create(Source);
+    { WMM-D2: windows that overlap (Stride*Hop < WinSize) read ahead to the end of this thread's
+      range, so the reader slides and converts each sample once; disjoint ones read just the window. }
+    if Int64(Stride) * Hop < WinSize then
+      Horizon := Int64(BaseFrame + Int64(EndFrame - 1) * Stride) * Hop + WinSize
+    else
+      Horizon := -1;
     { The padding region stays zero; only the centered window region is overwritten. }
     FillChar(InBuf^, A.FFftLength * SizeOf(Single), 0);
     { SF11.4: iterate COLUMNS; column ColIdx maps to absolute frame BaseFrame+ColIdx*Stride
@@ -386,8 +410,12 @@ begin
     for ColIdx := StartFrame to EndFrame - 1 do
     begin
       FrameOffset := Int64(BaseFrame + Int64(ColIdx) * Stride) * Hop;
+      if Horizon < 0 then
+        Frame := Reader.Window(FrameOffset, WinSize, FrameOffset + WinSize)
+      else
+        Frame := Reader.Window(FrameOffset, WinSize, Horizon);
       for Index := 0 to WinSize - 1 do
-        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * Window[Index];
+        InBuf[PadLeft + Index] := Frame[Index] * Window[Index];
       fftwf_execute(Plan);
       MagnitudeDest := DestMag + Int64(ColIdx) * SpecSize;
       for BinIdx := 0 to SpecSize - 1 do
@@ -416,12 +444,13 @@ begin
     on E: Exception do
       ErrorMsg := E.Message;
   end;
+  Reader.Free;
 end;
 
 { Split the independent per-frame STFT across worker threads. Plans are created in
   the calling (main) thread because FFTW planning is not thread-safe; execution on
   distinct plans/buffers is. }
-procedure ComputeStandardStftParallel(A: TFftwAnalysis; ASamples, AWindow: PSingle;
+procedure ComputeStandardStftParallel(A: TFftwAnalysis; ASource: TSampleSource; AWindow: PSingle;
   ANeedPhase: Boolean; ADestMag, ADestPhase, ADestUph: PSingle;
   ABaseFrame, AFrameCount: Integer; AStride: Integer = 1);
 var
@@ -465,7 +494,7 @@ begin
       Workers[I] := TStftFrameWorker.Create(True);
       Workers[I].FreeOnTerminate := False;
       Workers[I].Analysis := A;
-      Workers[I].Samples := ASamples;
+      Workers[I].Source := ASource;
       Workers[I].Window := AWindow;
       Workers[I].Plan := Plans[I];
       Workers[I].InBuf := PSingle(InMems[I]);
@@ -674,10 +703,11 @@ begin
 end;
 
 constructor TFftwAnalysis.Create(const AConfig: TSpectrumAnalysisConfig;
-  const ASamplesKey: string);
+  const ASamplesKey: string; AMapInput: Boolean);
 var
-  WavInfo: TWavInfo;
-  Samples: PSingle;
+  Source: TSampleSource;
+  Reader: TSampleBlockReader;
+  Frame: PSingle;
   InMem: Pointer;
   OutMem: Pointer;
   InBuf: PSingle;
@@ -743,7 +773,8 @@ begin
   FUnwrappedPhaseData := nil;
   FEacData := nil;
 
-  Samples := nil;
+  Source := nil;
+  Reader := nil;
   InMem := nil;
   OutMem := nil;
   Plan := nil;
@@ -754,14 +785,15 @@ begin
     FSamplesKey := ASamplesKey;
 
   try
-    Samples := SharedSamplesAcquire(FSamplesKey, FInputPath, FChannelIdx, WavInfo, FSampleCount);
-    if Samples = nil then
+    Source := SharedSamplesAcquire(FSamplesKey, FInputPath, FChannelIdx, AMapInput);
+    if Source = nil then
       raise Exception.Create('FFTW analysis: failed to load audio samples');
+    FSampleCount := Source.SampleCount;
     if FSampleCount < FWindowSize then
       raise Exception.CreateFmt('FFTW analysis: audio too short (%d samples)', [FSampleCount]);
 
-    FSampleRate := WavInfo.SampleRate;
-    FChannels := WavInfo.Channels;
+    FSampleRate := Source.Info.SampleRate;
+    FChannels := Source.Info.Channels;
     FDurationSec := FSampleCount / FSampleRate;
 
     FFrameCount := 0;
@@ -794,10 +826,10 @@ begin
 
     if FLazy then
     begin
-      { Keep the decoded samples; magnitude/phase are computed on demand per requested
+      { Keep the samples' source; magnitude/phase are computed on demand per requested
         frame range via EnsureRange -> no full-file matrix, so no OOM on long files. }
-      FSamples := Samples;
-      Samples := nil;
+      FSource := Source;
+      Source := nil;
     end
     else
     begin
@@ -826,12 +858,16 @@ begin
         FFftLength FFT buffer; the padding stays zero. }
       PadLeft := (FFftLength - FWindowSize) div 2;
       FillChar(InBuf^, FFftLength * SizeOf(Single), 0);
+      { WMM-D2: one sliding reader for the whole pass; the three windowings of a frame read the
+        same pointer. }
+      Reader := TSampleBlockReader.Create(Source);
 
     FrameOffset := 0;
     for FrameIdx := 0 to FFrameCount - 1 do
     begin
+      Frame := Reader.Window(FrameOffset, FWindowSize, FSampleCount);
       for Index := 0 to FWindowSize - 1 do
-        InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * FWindowLut[Index];
+        InBuf[PadLeft + Index] := Frame[Index] * FWindowLut[Index];
 
       fftwf_execute(Plan);
 
@@ -869,12 +905,12 @@ begin
       if ReassignmentMode then
       begin
         for Index := 0 to FWindowSize - 1 do
-          InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * DerivativeWindow[Index];
+          InBuf[PadLeft + Index] := Frame[Index] * DerivativeWindow[Index];
         fftwf_execute(Plan);
         Move(OutBuf^, DerivativeBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
 
         for Index := 0 to FWindowSize - 1 do
-          InBuf[PadLeft + Index] := Samples[FrameOffset + Index] * TimeWindow[Index];
+          InBuf[PadLeft + Index] := Frame[Index] * TimeWindow[Index];
         fftwf_execute(Plan);
         Move(OutBuf^, TimeBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
 
@@ -929,12 +965,14 @@ begin
     begin
       FEacData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
       Eac := TPitchEac.Create(FWindowSize, FConfig.WindowFunc);
+      Reader := TSampleBlockReader.Create(FSource);
       try
         for FrameIdx := 0 to FFrameCount - 1 do
         begin
           FrameOffset := Int64(FrameIdx) * FHopSize;
           EacDest := FEacData + Int64(FrameIdx) * FSpectrumSize;
-          Eac.ComputeFrame(FSamples + FrameOffset, EacDest);
+          { ComputeFrame reads FWindowSize samples from the pointer (WMM-D2: via the reader). }
+          Eac.ComputeFrame(Reader.Window(FrameOffset, FWindowSize, FSampleCount), EacDest);
           EacDest[FSpectrumSize - 1] := 0.0;  { Nyquist bin (half) not produced by EAC }
         end;
       finally
@@ -942,6 +980,7 @@ begin
       end;
     end;
   finally
+    Reader.Free;
     if Plan <> nil then
       fftwf_destroy_plan(Plan);
     if OutMem <> nil then
@@ -949,7 +988,7 @@ begin
     if InMem <> nil then
       FftwfRelease(InMem);
     { Not kept (eager mode, or a failure before the lazy branch took it): give the reference back. }
-    if Samples <> nil then
+    if Source <> nil then
       SharedSamplesRelease(FSamplesKey);
     fftwf_cleanup;
   end;
@@ -962,9 +1001,9 @@ begin
     { FMagnitudeData/FPhaseData/FUnwrappedPhaseData are biased pointers into the
       transient range buffers (not separately owned) -- free the buffers instead. }
     ClearRange;
-    if FSamples <> nil then
+    if FSource <> nil then
       SharedSamplesRelease(FSamplesKey);
-    FSamples := nil;
+    FSource := nil;
     if FEacData <> nil then
       FreeMem(FEacData);
     FEacData := nil;
@@ -998,17 +1037,32 @@ var
   PatchSampleCount: Int64;
   PatchBuf: PSingle;
 
-  { SWR-D13: make FSamples a copy this analysis may write as version TargetKey (see the interface). }
+  { WMM1.1: the entry AIdx, held by THIS analysis alone, as a private copy — a mapped channel is
+    materialized (the file is never written). Only for a sole holder: another analysis would keep
+    a pointer to the freed source. The overlay that avoids this copy is WMM1.2. }
+  procedure MakeSoleEntryWritable(AIdx: Integer);
+  var
+    Copy: TSampleSource;
+  begin
+    if GSharedSamples[AIdx].Source is TCopySampleSource then
+      Exit;
+    Copy := TCopySampleSource.CreateCopyOf(GSharedSamples[AIdx].Source);
+    GSharedSamples[AIdx].Source.Free;
+    GSharedSamples[AIdx].Source := Copy;
+  end;
+
+  { SWR-D13: make FSource a copy this analysis may write as version TargetKey (see the interface). }
   procedure TakeSamplesForWrite;
   var
     TargetKey: string;
     Idx: Integer;
-    Dup: PSingle;
-    Info: TWavInfo;
+    Dup: TSampleSource;
   begin
     TargetKey := ATargetKey;
     if TargetKey = '' then
       TargetKey := PrivateSamplesKey;
+    { Cases 1 and 2 meet a TargetKey entry, and only cases 3 and 4 below make one — always a
+      private copy, so these two never see a mapped source (checked after the call). }
     if FSamplesKey = TargetKey then
       Exit; { 1 }
     Idx := SharedSamplesIndex(TargetKey);
@@ -1016,14 +1070,14 @@ var
     begin
       { 2: a copy of exactly this version already exists. A different length would mean the key
         lies about the content — refuse, the host falls back to a full open. }
-      if GSharedSamples[Idx].SampleCount <> FSampleCount then
+      if GSharedSamples[Idx].Source.SampleCount <> FSampleCount then
         raise Exception.CreateFmt(
           'patch-analysis: samples %s hold %d samples, the analysis %d',
-          [TargetKey, GSharedSamples[Idx].SampleCount, FSampleCount]);
+          [TargetKey, GSharedSamples[Idx].Source.SampleCount, FSampleCount]);
       Inc(GSharedSamples[Idx].RefCount);
-      Dup := GSharedSamples[Idx].Samples;
+      Dup := GSharedSamples[Idx].Source;
       SharedSamplesRelease(FSamplesKey);
-      FSamples := Dup;
+      FSource := Dup;
       FSamplesKey := TargetKey;
       Exit;
     end;
@@ -1032,17 +1086,17 @@ var
       raise Exception.CreateFmt('patch-analysis: samples %s are not registered', [FSamplesKey]);
     if GSharedSamples[Idx].RefCount = 1 then
     begin
-      GSharedSamples[Idx].Key := TargetKey; { 3 }
+      MakeSoleEntryWritable(Idx); { 3 }
+      FSource := GSharedSamples[Idx].Source;
+      GSharedSamples[Idx].Key := TargetKey;
       FSamplesKey := TargetKey;
       Exit;
     end;
-    { 4. The info goes by value: SharedSamplesAdd grows the very array a reference would point into. }
-    Info := GSharedSamples[Idx].Info;
-    Dup := GetMem(FSampleCount * SizeOf(Single));
-    Move(FSamples^, Dup^, FSampleCount * SizeOf(Single));
-    SharedSamplesAdd(TargetKey, Dup, FSampleCount, Info);
+    { 4 }
+    Dup := TCopySampleSource.CreateCopyOf(FSource);
+    SharedSamplesAdd(TargetKey, Dup);
     SharedSamplesRelease(FSamplesKey);
-    FSamples := Dup;
+    FSource := Dup;
     FSamplesKey := TargetKey;
   end;
 
@@ -1050,7 +1104,7 @@ begin
   Result := 0;
   if not FLazy then
     raise Exception.Create('patch-analysis: this analysis keeps no samples (eager mode)');
-  if FSamples = nil then
+  if FSource = nil then
     raise Exception.Create('patch-analysis: analysis has no decoded samples');
   if ADestStartSample < 0 then
     raise Exception.Create('patch-analysis: destination start must be >= 0');
@@ -1075,8 +1129,10 @@ begin
         [ADestStartSample, ADestStartSample + PatchSampleCount, FSampleCount]);
 
     TakeSamplesForWrite;
+    if not (FSource is TCopySampleSource) then
+      raise Exception.CreateFmt('patch-analysis: samples %s are not a private copy', [FSamplesKey]);
     if PatchSampleCount > 0 then
-      Move(PatchBuf^, (FSamples + ADestStartSample)^,
+      Move(PatchBuf^, (TCopySampleSource(FSource).Samples + ADestStartSample)^,
         PatchSampleCount * SizeOf(Single));
     Result := PatchSampleCount;
   finally
@@ -1148,7 +1204,7 @@ begin
     FRangeCapacity := ACount;
   end;
 
-  ComputeStandardStftParallel(Self, FSamples, @FWindowLut[0], FNeedPhase,
+  ComputeStandardStftParallel(Self, FSource, @FWindowLut[0], FNeedPhase,
     FRangeMag, FRangePhase, FRangeUph, AStart, ACount);
   FRangeStart := AStart;
   FRangeCount := ACount;
@@ -1199,7 +1255,7 @@ begin
     FRangeCapacity := AColumns;
   end;
 
-  ComputeStandardStftParallel(Self, FSamples, @FWindowLut[0], FNeedPhase,
+  ComputeStandardStftParallel(Self, FSource, @FWindowLut[0], FNeedPhase,
     FRangeMag, FRangePhase, FRangeUph, ABaseFrame, AColumns, AStride);
 
   { Present the decimated columns as contiguous frames 0..AColumns-1 (bias 0), so tile
@@ -1290,6 +1346,11 @@ begin
     ABinCount := FSpectrumSize - ABinStart;
 end;
 
+function TFftwAnalysis.IsMapped: Boolean;
+begin
+  Result := (FSource <> nil) and FSource.IsMapped;
+end;
+
 function TFftwAnalysis.FrameTime(AFrameIndex: Integer): Single;
 begin
   Result := FFrameTimes[AFrameIndex];
@@ -1302,15 +1363,19 @@ end;
 
 procedure TFftwAnalysis.ComputePeaks(AStartSample, AEndSample: Int64; ABuckets: Integer;
   out AMin, AMax, ARms: TFftwSingleArray);
+const
+  PEAK_CHUNK = 65536;
 var
-  b: Integer;
+  b, k, n: Integer;
   i, fromI, toI, cnt, s, e, total: Int64;
   mn, mx, v: Single;
   sumSq: Double;
+  Reader: TSampleBlockReader;
+  P: PSingle;
 begin
   AMin := nil; AMax := nil; ARms := nil;
-  { Peaks come from the raw decoded channel (lazy modes keep FSamples). }
-  if (not FLazy) or (FSamples = nil) or (ABuckets <= 0) then Exit;
+  { Peaks come from the raw channel (lazy modes keep FSource). }
+  if (not FLazy) or (FSource = nil) or (ABuckets <= 0) then Exit;
   s := AStartSample;
   if s < 0 then s := 0;
   if s > FSampleCount then s := FSampleCount;
@@ -1323,31 +1388,44 @@ begin
   SetLength(AMin, ABuckets);
   SetLength(AMax, ABuckets);
   SetLength(ARms, ABuckets);
-  for b := 0 to ABuckets - 1 do
-  begin
-    fromI := s + (Int64(b) * total) div ABuckets;
-    toI := s + (Int64(b + 1) * total) div ABuckets;
-    mn := 1.0e30; mx := -1.0e30; sumSq := 0; cnt := 0;
-    i := fromI;
-    while i < toI do
+  { WMM-D2: one sequential pass through a reader, chunk by chunk, in the same order as before. }
+  Reader := TSampleBlockReader.Create(FSource);
+  try
+    for b := 0 to ABuckets - 1 do
     begin
-      v := (FSamples + i)^;
-      if v < mn then mn := v;
-      if v > mx then mx := v;
-      sumSq := sumSq + Double(v) * v;
-      Inc(cnt);
-      Inc(i);
+      fromI := s + (Int64(b) * total) div ABuckets;
+      toI := s + (Int64(b + 1) * total) div ABuckets;
+      mn := 1.0e30; mx := -1.0e30; sumSq := 0; cnt := 0;
+      i := fromI;
+      while i < toI do
+      begin
+        n := PEAK_CHUNK;
+        if i + n > toI then
+          n := Integer(toI - i);
+        P := Reader.Window(i, n, e);
+        for k := 0 to n - 1 do
+        begin
+          v := P[k];
+          if v < mn then mn := v;
+          if v > mx then mx := v;
+          sumSq := sumSq + Double(v) * v;
+        end;
+        Inc(cnt, n);
+        Inc(i, n);
+      end;
+      if cnt = 0 then
+      begin
+        { more buckets than samples -> nearest-sample fallback (fromI < e <= FSampleCount) }
+        v := Reader.Window(fromI, 1, e)^;
+        AMin[b] := v; AMax[b] := v; ARms[b] := Abs(v);
+      end
+      else
+      begin
+        AMin[b] := mn; AMax[b] := mx; ARms[b] := Sqrt(sumSq / cnt);
+      end;
     end;
-    if cnt = 0 then
-    begin
-      { more buckets than samples -> nearest-sample fallback (fromI < e <= FSampleCount) }
-      v := (FSamples + fromI)^;
-      AMin[b] := v; AMax[b] := v; ARms[b] := Abs(v);
-    end
-    else
-    begin
-      AMin[b] := mn; AMax[b] := mx; ARms[b] := Sqrt(sumSq / cnt);
-    end;
+  finally
+    Reader.Free;
   end;
 end;
 

@@ -251,6 +251,22 @@ function Invoke-UnitSuite {
         if ($LASTEXITCODE -ne 0) { $fail.Add("bin-mapping tests reported failures (exit $LASTEXITCODE)") }
     }
 
+    # WMM1.1 (F-0138, QA-I115): WAV memory map — mapped samples == WavLoadChannel bit for bit on
+    # synthesized PCM16/float32/EXTENSIBLE/odd-chunk/truncated WAVs; one mapping per file; an
+    # analysis over the mapped WAV == the one over the decoded copy in every data mode and patch.
+    $total++
+    $wmExe = Join-Path $BuildDir 'SpectrumCoreWavMapTests.exe'
+    $wmFxDir = Join-Path $RepoRoot 'tests/fixtures'
+    & (Join-Path $ScriptDir 'build_wav_map_tests_x64.bat') 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) {
+        $fail.Add("wav-map test build failed (exit $LASTEXITCODE)")
+    } elseif (-not (Test-Path -LiteralPath $wmExe)) {
+        $fail.Add('wav-map test exe not produced')
+    } else {
+        & $wmExe (Resolve-Path -LiteralPath $wmFxDir).Path 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { $fail.Add("wav-map tests reported failures (exit $LASTEXITCODE)") }
+    }
+
     $status = if ($fail.Count -eq 0) { 'pass' } else { 'fail' }
     return (New-SuiteResult 'unit' $status ($total - $fail.Count) $total $fail $null)
 }
