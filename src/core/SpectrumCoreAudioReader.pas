@@ -18,6 +18,10 @@ unit SpectrumCoreAudioReader;
 
   Runtime: libsndfile is loaded dynamically (sf_Load); the win64 DLL must sit beside
   the host exe (the worker / test build copies it). The WAV path needs no DLL.
+
+  Paths (F-0164): a path is a string in the program's own code page (UTF-8 in the worker, the
+  system's in the one-shot CLI). On Windows libsndfile gets it as UTF-16 (sf_wchar_open), because
+  its sf_open reads bytes in the system code page only.
 }
 
 {$mode objfpc}{$H+}
@@ -43,7 +47,7 @@ function AudioLoadChannel(const APath: string; AChannelIdx: Integer;
 implementation
 
 uses
-  Math, ctypes, uos_libsndfile, uos_mpg123, uos_opusfile;
+  Math, ctypes, {$IFDEF MSWINDOWS}DynLibs,{$ENDIF} uos_libsndfile, uos_mpg123, uos_opusfile;
 
 const
   SNDFILE_DLL = 'LibSndFile-64.dll';
@@ -56,11 +60,39 @@ var
   GMpg123Ready:   Boolean = False;
   GOpusLoaded:    Boolean = False;
 
+{$IFDEF MSWINDOWS}
+{ SCA-D5: not in bindings/uos (extracted by a script, not edited by hand), so it is bound here. }
+var
+  sf_wchar_open: function(APath: PWideChar; AMode: cint; AInfo: PSF_INFO): TSNDFILE_HANDLE; cdecl = nil;
+{$ENDIF}
+
 function EnsureSndfile: Boolean;
 begin
   if not GSndfileLoaded then
+  begin
     GSndfileLoaded := sf_Load(SNDFILE_DLL);
+{$IFDEF MSWINDOWS}
+    if GSndfileLoaded then
+    begin
+      Pointer(sf_wchar_open) := GetProcedureAddress(sf_Handle, 'sf_wchar_open');
+      if sf_wchar_open = nil then
+      begin
+        GSndfileLoaded := False;
+        raise EAudioError.CreateFmt('audio: %s has no sf_wchar_open', [SNDFILE_DLL]);
+      end;
+    end;
+{$ENDIF}
+  end;
   Result := GSndfileLoaded;
+end;
+
+function OpenSndfile(const APath: string; var AInfo: TSF_INFO): TSNDFILE_HANDLE;
+begin
+{$IFDEF MSWINDOWS}
+  Result := sf_wchar_open(PWideChar(UnicodeString(APath)), SFM_READ, @AInfo);
+{$ELSE}
+  Result := sf_open(APath, SFM_READ, AInfo);
+{$ENDIF}
 end;
 
 function ReadMagic(const APath: string; out AMagic: array of Byte; ACount: Integer): Integer;
@@ -157,7 +189,7 @@ begin
     raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [SNDFILE_DLL]);
 
   FillChar(Info, SizeOf(Info), 0);
-  H := sf_open(APath, SFM_READ, Info);
+  H := OpenSndfile(APath, Info);
   if H = nil then
     raise EAudioError.CreateFmt('audio: libsndfile could not open %s', [APath]);
   try
@@ -223,7 +255,7 @@ begin
     raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [SNDFILE_DLL]);
 
   FillChar(Info, SizeOf(Info), 0);
-  H := sf_open(APath, SFM_READ, Info);
+  H := OpenSndfile(APath, Info);
   if H = nil then
     raise EAudioError.CreateFmt('audio: libsndfile could not open %s', [APath]);
   try

@@ -1970,6 +1970,16 @@ var
   Line: string;
   Done: Boolean;
 begin
+  { F-0164 (SCA-D4): the host speaks UTF-8, paths included, and every string here is UTF-8 — the same
+    pair as Gnaural.pas (F-0062). Without it the RTL reads the bytes of a path in the machine's ANSI
+    code page: a WAV with a Cyrillic name was "File not found", and the tile cache folder was created
+    under a garbled name. The second call covers the names the RTL returns (ExpandFileName — the key
+    of a mapped WAV). The text files are pinned too, so no reply is converted on its way out. }
+  SetMultiByteConversionCodePage(CP_UTF8);
+  SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+  SetTextCodePage(Input, CP_UTF8);
+  SetTextCodePage(Output, CP_UTF8);
+  SetTextCodePage(ErrOutput, CP_UTF8);
   JsonFs := DefaultFormatSettings;
   JsonFs.DecimalSeparator := '.';
   ResetAuxKernelState;
