@@ -19,7 +19,9 @@ program SpectrumCoreWavMapTests;
      F-0163: the pitch (EAC) values are computed on demand — equal to a serial TPitchEac pass bit for
      bit, and a patch reaches them, in the base and in an analysis of the same samples with another
      window. F-0165: reassignment gathers a tone's energy into one bin with every window of the
-     enumeration (rect and dolph excepted: no worse than the plain mode).
+     enumeration (rect and dolph excepted: no worse than the plain mode). SSC1.2: a reassignment
+     analysis holds the samples and no table of plain magnitudes; its point and area queries give the
+     magnitudes of the plain mode bit for bit, its tiles never compute them, and a patch is refused.
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -533,12 +535,8 @@ begin
   Copy := TFftwAnalysis.Create(Cfg(FixturesDir + AFixture, AMode, 2048, 512, AZeroPad, AChannel));
   Mapped := TFftwAnalysis.Create(Cfg(FixturesDir + AFixture, AMode, 2048, 512, AZeroPad, AChannel), '', True);
   try
-    if Copy.IsLazy then
-      Ok(Name + ': copy unmapped, mapped mapped', (not Copy.IsMapped) and Mapped.IsMapped)
-    else
-      { the eager pass reads the source once in the constructor and keeps none of it }
-      Ok(Name + ': eager - neither keeps the samples, nothing stays mapped',
-        (not Copy.IsMapped) and (not Mapped.IsMapped) and (WavMapCount = 0));
+    { SSC-D3: reassignment holds its samples as every other mode does }
+    Ok(Name + ': copy unmapped, mapped mapped', (not Copy.IsMapped) and Mapped.IsMapped);
     Ok(Name + ': same frames', (Copy.FrameCount = Mapped.FrameCount) and (Copy.SampleCount = Mapped.SampleCount));
     Copy.EnsureRange(0, Copy.FrameCount);
     Mapped.EnsureRange(0, Mapped.FrameCount);
@@ -971,6 +969,127 @@ begin
   end;
 end;
 
+{ SSC1.2 (SSC-D2..D4): a reassignment analysis keeps one table, its own. The plain magnitudes of
+  point-query and area-query are computed for the asked frames from the held samples. }
+procedure TestReassignmentOnDemandMagnitudes;
+const
+  STEREO = 'stereo_440_880_1s.wav';
+  BURST = 'transient_burst_reassignment_2s.wav';
+var
+  R, M, Joined: TFftwAnalysis;
+  PR, PM: TFftwPointQuery;
+  AR, AM: TFftwAreaQuery;
+  Values: array of Single;
+  Map: Boolean;
+  Zp, F, Bin, N, Cells, NonZero: Integer;
+  Heap: PtrUInt;
+  Table, Grown, Before: Int64;
+  Message, Key: string;
+
+  function Open(const AFixture: string; AMode: TAnalysisDataMode; AZeroPad, AChannel: Integer; const AKey: string): TFftwAnalysis;
+  begin
+    Result := TFftwAnalysis.Create(Cfg(FixturesDir + AFixture, AMode, 2048, 512, AZeroPad, AChannel), AKey, Map);
+  end;
+
+begin
+  WriteLn('-- reassignment: plain magnitudes on demand (SSC1.2) --');
+  Before := DecodedSamplesBytes;
+  for Map := False to True do
+    for Zp := 1 to 2 do
+    begin
+      R := Open(BURST, admReassignment, Zp, 0, '');
+      M := Open(BURST, admMagnitude, Zp, 0, '');
+      try
+        N := 0;
+        Cells := 0;
+        NonZero := 0;
+        for F := 0 to R.FrameCount - 1 do
+          for Bin := 0 to (R.SpectrumSize - 1) div 97 do
+          begin
+            PR := R.PointQuery(R.FrameTime(F), R.BinHz(Bin * 97));
+            PM := M.PointQuery(M.FrameTime(F), M.BinHz(Bin * 97));
+            Inc(Cells);
+            if PM.Magnitude <> 0 then
+              Inc(NonZero);
+            if (PR.FrameIndex <> PM.FrameIndex) or (PR.BinIndex <> PM.BinIndex) or
+               (not SameBits(PR.Magnitude, PM.Magnitude)) or (not SameBits(PR.Db, PM.Db)) or
+               (not SameBits(PR.Normalized, PM.Normalized)) or
+               (not SameBits(PR.Value, R.ReassignedMagnitudeAt(PR.FrameIndex, PR.BinIndex))) then
+              Inc(N);
+          end;
+        Ok(Format('point-query, map %s, zp%d: %d points (%d not zero) = the plain mode bitwise (%d differ)',
+          [BoolToStr(Map, True), Zp, Cells, NonZero, N]), (N = 0) and (NonZero > 0));
+        AR := R.AreaQuery(0.2, 1.4, 100, 9000);
+        AM := M.AreaQuery(0.2, 1.4, 100, 9000);
+        Ok(Format('area-query, map %s, zp%d: %d cells, mean %g and max %g = the plain mode bitwise',
+          [BoolToStr(Map, True), Zp, AR.CellCount, AR.MeanMagnitude, AR.MaxMagnitude]),
+          (AR.CellCount = AM.CellCount) and (AR.MaxMagnitude > 0) and
+          SameBits(AR.MeanMagnitude, AM.MeanMagnitude) and SameBits(AR.MaxMagnitude, AM.MaxMagnitude) and
+          (not SameBits(AR.MeanValue, AM.MeanValue)));
+      finally
+        M.Free;
+        R.Free;
+      end;
+    end;
+
+  { one table, not two; and a tile's EnsureRange computes nothing }
+  Map := True;
+  Heap := GetHeapStatus.TotalAllocated;
+  R := Open(BURST, admReassignment, 2, 0, '');
+  try
+    Table := Int64(R.FrameCount) * R.SpectrumSize * SizeOf(Single);
+    Grown := Int64(GetHeapStatus.TotalAllocated) - Int64(Heap);
+    Ok(Format('an open reassignment analysis allocates one table (%d of %d bytes)', [Grown, Table]),
+      (Grown >= Table) and (Grown < Table + Table div 4));
+    SetLength(Values, R.SpectrumSize);
+    for Bin := 0 to High(Values) do
+      Values[Bin] := R.DataValueAt(20, Bin);
+    Heap := GetHeapStatus.TotalAllocated;
+    R.EnsureRange(0, R.FrameCount);
+    Ok('EnsureRange (tiles, export) computes no magnitudes', GetHeapStatus.TotalAllocated = Heap);
+    R.AreaQuery(0, 2, 0, 22050);
+    Ok('the magnitudes of a query are freed with it', GetHeapStatus.TotalAllocated = Heap);
+    N := 0;
+    for Bin := 0 to High(Values) do
+      if not SameBits(Values[Bin], R.DataValueAt(20, Bin)) then
+        Inc(N);
+    Ok(Format('the reassigned table outlives the queries (%d differ)', [N]), N = 0);
+    Message := '';
+    try
+      R.PatchSamples(FixturesDir + BURST, 0, PatchSamplesKey('r2', 0));
+    except
+      on E: Exception do
+        Message := E.Message;
+    end;
+    Ok('a patch is refused as before: ' + Message,
+      Message = 'patch-analysis: this analysis keeps no samples (eager mode)');
+    Ok('and it stays a reassignment analysis on the mapped file', (not R.IsLazy) and R.IsMapped and (WavMapCount = 1));
+  finally
+    R.Free;
+  end;
+
+  { the held samples are shared like any others, and the last analysis gives them back }
+  Map := False;
+  Key := ContentSamplesKey('reassign', 1);
+  R := Open(STEREO, admReassignment, 1, 1, Key);
+  M := nil;
+  Joined := nil;
+  try
+    Ok('the samples are held under the key', SharedSamplesHeld(Key));
+    Grown := DecodedSamplesBytes;
+    M := Open(STEREO, admMagnitude, 1, 1, Key);
+    Joined := Open(STEREO, admReassignment, 2, 1, Key);
+    Ok(Format('three analyses, one copy of the channel (%d bytes)', [Grown - Before]),
+      (DecodedSamplesBytes = Grown) and (Grown - Before = R.SampleCount * SizeOf(Single)));
+  finally
+    Joined.Free;
+    M.Free;
+    R.Free;
+  end;
+  Ok('closed: nothing held, nothing mapped',
+    (not SharedSamplesHeld(Key)) and (DecodedSamplesBytes = Before) and (WavMapCount = 0));
+end;
+
 { WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
   disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
   samples ever patched (stretches are merged, never duplicated); a clone is independent. }
@@ -1164,6 +1283,7 @@ begin
     TestPatch;
     TestPitchOnDemand;
     TestReassignmentWindows;
+    TestReassignmentOnDemandMagnitudes;
     TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));
