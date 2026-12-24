@@ -8,6 +8,13 @@ unit SpectrumCoreStreamingStft;
   number of frames / file duration -- so multi-minute inputs process within a fixed
   budget.
 
+  Kept apart from TFftwAnalysis on purpose (SSC-D7): no program uses it, it is the second opinion
+  SpectrumCoreStreamTests checks the main computation against. Do not make the two share the
+  framing, the magnitude normalization, the phase or the unwrap: the check would then compare the
+  code with itself. What they do share it cannot see: the window table (BuildAnalysisWindowLut),
+  the WAV decoding (SpectrumCoreWavReader) and FFTW itself. Nor does it cover zero-padding (always
+  1 here), the pitch and the reassignment modes.
+
   Usage:
     S := TStreamingStft.Create(Config);
     while S.NextFrame do

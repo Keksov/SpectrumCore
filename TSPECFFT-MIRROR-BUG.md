@@ -1,7 +1,7 @@
 # BUG: TSpecFft produces a spurious mirror peak at bin N/2−k
 
 **Component:** `src/core/SpectrumCoreFft.pas` — `TSpecFft.RealFFTf` + `TSpecFft.ReorderToFreq`
-**Also affected:** `src/core/SpectrumCoreStft.pas` (uses the identical `RealFFTf` +
+**Also affected:** `src/core/SpectrumCoreStft.pas` (unused, removed 2026-12-24, SSC1.3; it used the identical `RealFFTf` +
 `ReorderToFreq` + `Sqrt(re²+im²)` pattern at lines ~125–139), and therefore any
 spectrogram/analysis magnitude built on `TSpecFft`.
 **Severity:** High — the forward real FFT magnitude spectrum is wrong for narrowband
@@ -117,8 +117,8 @@ end.
 - Any **full-spectrum** measure over bins `0..N/2` is wrong: spectral centroid, total energy
   (Parseval), band energies that happen to overlap a mirror, spectrogram rasters. A tone/formant
   at low bins produces a strong ghost in the upper half of the band.
-- `SpectrumCoreStft.StftCompute` returns these folded magnitudes directly, so any spectrogram
-  or downstream analysis using it inherits the artifact.
+- `SpectrumCoreStft.StftCompute` (removed 2026-12-24, SSC1.3) returned these folded magnitudes
+  directly, so any spectrogram or downstream analysis using it inherited the artifact.
 
 ## Where to look (root-cause hypotheses)
 
