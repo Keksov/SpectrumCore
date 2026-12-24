@@ -34,6 +34,8 @@ type
     constructor Create(ABudgetBytes: Int64);
     function TryGet(AKey: Int64; out AData: TTileFloatArray): Boolean;
     procedure Put(AKey: Int64; const AData: array of Single);
+    { A new budget for the tiles already held: the oldest are evicted when it shrinks. }
+    procedure SetBudget(ABudgetBytes: Int64);
     function Count: Integer;
     property TotalBytes: Int64 read FTotal;
     property Budget: Int64 read FBudget;
@@ -49,6 +51,13 @@ begin
   FBudget := ABudgetBytes;
   FTotal := 0;
   FEvictions := 0;
+end;
+
+procedure TTileCache.SetBudget(ABudgetBytes: Int64);
+begin
+  if ABudgetBytes < 1 then ABudgetBytes := 1;
+  FBudget := ABudgetBytes;
+  EvictToBudget;
 end;
 
 function TTileCache.Count: Integer;

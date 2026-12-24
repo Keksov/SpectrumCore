@@ -382,6 +382,9 @@ begin
     Check(TileC.Evictions > 0, 'tile cache: evictions occurred under small budget');
     Check(TileC.Count <= 3, 'tile cache: holds <= budget tiles');
     Check(TMax <= TileC.Budget, 'tile cache: peak total bytes <= budget');
+    { SCA-D10: a budget given by a later open applies to the tiles already held }
+    TileC.SetBudget(64 * SizeOf(Single));
+    Check((TileC.Count = 1) and TileC.TryGet(9, TileGot), 'tile cache: a smaller budget evicts the oldest, keeps the newest');
   finally
     TileC.Free;
   end;

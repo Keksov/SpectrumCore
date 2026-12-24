@@ -138,8 +138,10 @@ requested span in `frameCount` (full-resolution frames), the actual emitted coun
 Budgeted tile cache (W3): computed full-resolution tiles are cached in a budgeted LRU in
 front of the row-reuse cache, so repeated/zoom-varying requests over a range avoid the
 per-frame interpolation and total tile memory stays bounded for long-file browsing. The
-budget (bytes) is set per analysis via the optional `open-analysis` field
-`tileCacheBudgetBytes` (default 8 MiB). Each `get-tile` response echoes `tileCacheHit`
+cache and its budget are one per worker; the budget (bytes) is changed by the optional
+`open-analysis` field `tileCacheBudgetBytes` (default 8 MiB). Opening or closing an analysis
+leaves the tiles of the others alone; `patch-analysis` retires the tiles of the patched
+analysis and of its `windowOverride` siblings only. Each `get-tile` response echoes `tileCacheHit`
 (bool) and the cache state `tileCacheBytes` / `tileCacheCount` / `tileCacheEvictions`. The
 cache is keyed by the full-resolution signature (range, display bins, data/fscale,
 frequency gain, analysis identity) — zoom is applied from the cached full-res tile — so an

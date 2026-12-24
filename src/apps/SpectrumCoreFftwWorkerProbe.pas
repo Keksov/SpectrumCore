@@ -42,7 +42,7 @@ var
   AuxKernel: TTransformKernel = nil;
   JsonFs: TFormatSettings;
   TileCache: TViewportCache;
-  TileCacheAnalysisToken: Integer = 0;
+  LastTileToken: Integer = 0;  { the last one given out, see NewTileToken }
   TileCacheRangeStartHz: Double = 0.0;
   TileCacheRangeStopHz: Double = 0.0;
   { W3: budgeted LRU cache of whole computed (full-resolution) tiles, in front of the
@@ -63,6 +63,16 @@ type
     PeakAbs: Double;
     Rms: Double;
   end;
+
+{ SCA-D10: every version of an analysis' samples has a token of its own, never given out twice; the
+  token is part of the key in both tile caches. So an open or a close leaves the others' tiles alone,
+  a patch only gives new tokens to the patched analyses, and tiles nobody can ask for any more are
+  evicted by the budget. }
+function NewTileToken: Integer;
+begin
+  Inc(LastTileToken);
+  Result := LastTileToken;
+end;
 
 procedure ResetTileCacheState;
 begin
@@ -508,7 +518,7 @@ end;
 { FNV-1a 64-bit over the request signature that determines the full-resolution tile
   values (zoom-independent: zoom is applied afterwards from the cached full-res tile). }
 {$push}{$Q-}{$R-}
-function ComputeTileCacheKey(AAnalysis: TFftwAnalysis;
+function ComputeTileCacheKey(AAnalysis: TFftwAnalysis; ATileToken: Integer;
   AFrameStart, AFrameCount, ADisplayBinCount: Integer;
   ARangeStartHz, ARangeStopHz: Double): Int64;
 var
@@ -535,7 +545,7 @@ begin
   MixBytes(QWord(Ord(AAnalysis.Config.DataMode)));
   MixBytes(QWord(Ord(AAnalysis.Config.FrequencyScale)));
   MixBytes(QWord(Round(AAnalysis.Config.FrequencyGain * 1000000)));
-  MixBytes(QWord(TileCacheAnalysisToken));
+  MixBytes(QWord(ATileToken));
   Result := Int64(H);
 end;
 {$pop}
@@ -577,7 +587,7 @@ begin
   Result := Sha256Hex(S[1], Length(S));
 end;
 
-procedure WriteTileResponse(AAnalysis: TFftwAnalysis;
+procedure WriteTileResponse(AAnalysis: TFftwAnalysis; ATileToken: Integer;
   AFrameStart, AFrameCount, ABinStart, ABinCount, ADisplayBinCount: Integer;
   AUseConfiguredRange: Boolean; AZoom: Integer);
 var
@@ -626,7 +636,7 @@ begin
   end;
 
   Signature := DefaultViewportCacheSignature;
-  Signature.DirtyToken := TileCacheAnalysisToken;
+  Signature.DirtyToken := ATileToken;
   Signature.SamplesPerPixel := AAnalysis.HopSize;
   Signature.StartTimeSec := TileViewportStartTimeSec(AAnalysis, AFrameStart);
   Signature.SampleRate := AAnalysis.SampleRate;
@@ -716,7 +726,7 @@ begin
     { Full-resolution path (zoom=0 / narrow views / eager reassignment). W3 whole-tile
       cache in front of the row-reuse TileCache; on a hit skip the per-frame frequency
       interpolation and just (re)apply the zoom pyramid below. }
-    CacheKey := ComputeTileCacheKey(AAnalysis, AFrameStart, AFrameCount,
+    CacheKey := ComputeTileCacheKey(AAnalysis, ATileToken, AFrameStart, AFrameCount,
       ADisplayBinCount, RangeStartHz, RangeStopHz);
     SetLength(TileValues, AFrameCount * ADisplayBinCount);
     if (TileResultCache <> nil) and
@@ -967,8 +977,8 @@ end;
 
 { Registry of concurrently-open analyses (e.g. a stereo split opens one per
   channel). stdio commands are serial, so each command selects its analysis by id
-  and EnsureCurrent switches Current + restores that analysis's cache token, which
-  keys both tile caches -- so the caches stay correct across the selected analysis. }
+  and EnsureCurrent switches Current. Token keys the analysis' tiles in both tile
+  caches (TileTokenOf). }
 type
   TAnalysisSlot = record
     AnalysisObj: TFftwAnalysis;
@@ -1011,6 +1021,8 @@ begin
   Idx := FindAnalysisSlot(AAnalysis.AnalysisId);
   if Idx >= 0 then
   begin
+    { an id opened again: the siblings of the analysis it replaces read the old samples }
+    FreeSiblingsFor(AAnalysis.AnalysisId);
     if Analyses[Idx].AnalysisObj <> AAnalysis then
       Analyses[Idx].AnalysisObj.Free;
     Analyses[Idx].AnalysisObj := AAnalysis;
@@ -1072,17 +1084,30 @@ begin
     if Idx < 0 then
       raise Exception.CreateFmt('%s: unknown analysisId %s', [ACmd, AAnalysisId]);
     Current := Analyses[Idx].AnalysisObj;
-    TileCacheAnalysisToken := Analyses[Idx].Token;
     Exit;
   end;
   if Current = nil then
     raise Exception.Create('no active analysis; call open-analysis first');
 end;
 
+{ The token of an open analysis or of an override sibling. }
+function TileTokenOf(AAnalysis: TFftwAnalysis): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Analyses) do
+    if Analyses[I].AnalysisObj = AAnalysis then
+      Exit(Analyses[I].Token);
+  for I := 0 to High(Siblings) do
+    if Siblings[I].AnalysisObj = AAnalysis then
+      Exit(Siblings[I].Token);
+  raise Exception.CreateFmt('analysis %s is not registered', [AAnalysis.AnalysisId]);
+end;
+
 { SF17.4: get (or lazily create) the override-window sibling for a base analysis. Returns
   the base itself when no override applies (override <= 0, equals the base window, or the
-  base is not lazy -- e.g. reassignment, which is inherently whole-track). Selecting a
-  sibling also switches the tile-cache token so its cache stays isolated from the base's. }
+  base is not lazy -- e.g. reassignment, which is inherently whole-track). A sibling has a
+  tile token of its own, so its tiles stay isolated from the base's. }
 function ResolveTileAnalysis(ABase: TFftwAnalysis; AWindowOverride: Integer): TFftwAnalysis;
 var
   I: Integer;
@@ -1094,10 +1119,7 @@ begin
     Exit;
   for I := 0 to High(Siblings) do
     if (Siblings[I].BaseId = ABase.AnalysisId) and (Siblings[I].Window = AWindowOverride) then
-    begin
-      TileCacheAnalysisToken := Siblings[I].Token;
       Exit(Siblings[I].AnalysisObj);
-    end;
   { Not cached yet -> build a lazy sibling with the override window. Inherit the BASE hop
     so the sibling's frame grid has the SAME density as the base: same column/FFT count per
     tile (no slowdown), but each FFT is over the smaller override window (~cheaper AND sharper
@@ -1111,12 +1133,11 @@ begin
   { F-0107 (SWR-D12): the base's CURRENT samples — after a patch the input file is the old
     version, and a fresh decode of it would show the audio from before the edit. }
   Sib := TFftwAnalysis.Create(Config, ABase.SamplesKey);
-  Inc(TileCacheAnalysisToken);
   SetLength(Siblings, Length(Siblings) + 1);
   Siblings[High(Siblings)].BaseId := ABase.AnalysisId;
   Siblings[High(Siblings)].Window := AWindowOverride;
   Siblings[High(Siblings)].AnalysisObj := Sib;
-  Siblings[High(Siblings)].Token := TileCacheAnalysisToken;
+  Siblings[High(Siblings)].Token := NewTileToken;
   Result := Sib;
 end;
 
@@ -1393,10 +1414,11 @@ begin
     Current.TileContentHash := JsonString(AObj, 'tileContentHash', '');
     Current.TileParamsHash := ComputeAnalysisParamsHash(Current.Config);
     if JsonHas(AObj, 'tileCacheBudgetBytes') then
+    begin
       TileResultBudgetBytes := JsonInteger(AObj, 'tileCacheBudgetBytes', TileResultBudgetBytes);
-    Inc(TileCacheAnalysisToken);
-    RegisterAnalysis(Current, TileCacheAnalysisToken);
-    ResetTileCacheState;
+      TileResultCache.SetBudget(TileResultBudgetBytes);
+    end;
+    RegisterAnalysis(Current, NewTileToken);
     WriteOpenAnalysisResponse(Current);
   finally
     NewAnalysis.Free;
@@ -1633,7 +1655,7 @@ begin
   { SF17.4 (variant C): an optional per-tile windowOverride routes this tile to a lazy
     sibling analysis with that window (only the visible columns are computed -- no
     whole-track reconfigure). ResolveTileAnalysis returns Current unchanged when it does
-    not apply, and switches the tile-cache token when a sibling is selected. }
+    not apply. }
   WindowOverride := JsonInteger(AObj, 'windowOverride', 0);
   Target := ResolveTileAnalysis(Current, WindowOverride);
   { Additive time-range addressing: (timeStartSec, timeEndSec) -> full-res frames
@@ -1674,7 +1696,7 @@ begin
   Target.GetTileBounds(FrameStart, FrameCount, BinStart, BinCount);
   if DisplayBinCount <= 0 then
     DisplayBinCount := BinCount;
-  WriteTileResponse(Target, FrameStart, FrameCount, BinStart, BinCount, DisplayBinCount,
+  WriteTileResponse(Target, TileTokenOf(Target), FrameStart, FrameCount, BinStart, BinCount, DisplayBinCount,
     UseConfiguredRange, Zoom);
 end;
 
@@ -1806,10 +1828,7 @@ begin
   if (AnalysisId = '') and Assigned(Current) then
     AnalysisId := Current.AnalysisId;
   if FindAnalysisSlot(AnalysisId) >= 0 then
-  begin
     UnregisterAnalysis(AnalysisId);
-    ResetTileCacheState;
-  end;
   WriteCloseResponse(AnalysisId);
 end;
 
@@ -1854,6 +1873,13 @@ begin
   else
     StartSample := Round(JsonFloatValue(AObj, 'startSec', 0) * Base.SampleRate);
 
+  { The in-memory tiles of the old samples are retired by new tokens — of this analysis and of its
+    siblings only (SCA-D10). Before the write: if it fails halfway, no stale tile is left either. }
+  Analyses[FindAnalysisSlot(AnalysisId)].Token := NewTileToken;
+  for I := 0 to High(Siblings) do
+    if Siblings[I].BaseId = AnalysisId then
+      Siblings[I].Token := NewTileToken;
+
   { F-0107 (SWR-D13): the samples are shared — the write goes to the copy of the NEW version, and
     every analysis still on the old one keeps its samples. }
   ContentHash := JsonString(AObj, 'tileContentHash', '');
@@ -1869,8 +1895,7 @@ begin
     end;
 
   { The persistent coarse-tile cache is keyed by content hash, so handing over the NEW hash retires
-    every stale entry at once — no scan, no deletion. The in-memory tile cache has no such key and
-    is dropped wholesale; recomputing it is what the client is asking for anyway. }
+    every stale entry at once — no scan, no deletion. }
   if ContentHash <> '' then
   begin
     Base.TileContentHash := ContentHash;
@@ -1878,7 +1903,6 @@ begin
       if Siblings[I].BaseId = AnalysisId then
         Siblings[I].AnalysisObj.TileContentHash := ContentHash;
   end;
-  ResetTileCacheState;
 
   Write('{"ok":true,"cmd":"patch-analysis"');
   Write(',"analysisId":"', EscapeJson(AnalysisId), '"');
