@@ -16,6 +16,9 @@ program SpectrumCoreWavMapTests;
      reassignment): EnsureRange, EnsureColumns, EnsureColumnsMaxPooled, ComputePeaks. WMM1.2: a patch
      of a mapped analysis is an overlay: its spectrum is the full open of the patched WAV in every
      copy-on-write case, private memory grows by the patch; the overlay matches an array model.
+     F-0163: the pitch (EAC) values are computed on demand — equal to a serial TPitchEac pass bit for
+     bit, and a patch reaches them, in the base and in an analysis of the same samples with another
+     window.
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -29,7 +32,7 @@ program SpectrumCoreWavMapTests;
 uses
   SysUtils, Classes, Math,
   SpectrumCoreWavReader, SpectrumCoreWavMap, SpectrumCoreSampleSource,
-  SpectrumCoreAnalysisConfig, SpectrumCoreFftwAnalysis;
+  SpectrumCoreAnalysisConfig, SpectrumCoreFftwAnalysis, SpectrumCorePitchEac;
 
 var
   Pass: Integer = 0;
@@ -763,6 +766,113 @@ begin
   end;
 end;
 
+{ F-0163 (SCA-D2, SCA-D3): the pitch values are computed for the requested frames, from the samples as
+  they are now. Before, the constructor computed them for the whole file and a patch never reached them. }
+procedure TestPitchOnDemand;
+const
+  WIN = 2048;
+  SIB_WIN = 512;
+  HOP = 512;
+  PATCH_AT = 40000;
+  PATCH_LEN = 30000;
+var
+  Fixture, Chunk, TruthPath: string;
+  Info: TWavInfo;
+  F: File;
+  S: TWavSpec;
+  D: TBytes;
+  A, Sib, Truth, TruthSib, Fresh: TFftwAnalysis;
+  Eac: TPitchEac;
+  Reader: TSampleBlockReader;
+  Src: TSampleSource;
+  Row: array of Single;
+  N, Fr, Bin, Cols: Integer;
+
+  function Open(const APath, AKey: string; AWindow: Integer): TFftwAnalysis;
+  begin
+    Result := TFftwAnalysis.Create(Cfg(APath, admPitchEAC, AWindow, HOP, 1, 0), AKey, True);
+  end;
+
+begin
+  WriteLn('-- pitch on demand (F-0163) --');
+  Fixture := FixturesDir + 'melodic_contour_pitch_eac_4s.wav';
+  WavOpen(Fixture, F, Info);
+  CloseFile(F);
+  S := Spec(1, Info.Channels, 16);
+  S.SampleRate := Info.SampleRate;
+  D := Pcm16Payload(PATCH_LEN, Info.Channels, 21);
+  Chunk := TempDir + 'pitch_chunk.wav';
+  WriteWav(Chunk, S, @D[0], Length(D));
+  TruthPath := TempDir + 'pitch_truth.wav';
+  Ok('pitch fixture is PCM16', SpliceWav(Fixture, TruthPath, PATCH_AT, D));
+
+  Fresh := Open(Fixture, '', WIN);
+  Truth := Open(TruthPath, '', WIN);
+  TruthSib := Open(TruthPath, '', SIB_WIN);
+  A := Open(Fixture, ContentSamplesKey('pitch', 0), WIN);
+  Sib := Open(Fixture, ContentSamplesKey('pitch', 0), SIB_WIN);
+  try
+    { the reference: one serial pass of the algorithm over the file }
+    Src := OpenSampleSource(Fixture, 0, True);
+    Reader := TSampleBlockReader.Create(Src);
+    Eac := TPitchEac.Create(WIN, Fresh.Config.WindowFunc);
+    try
+      SetLength(Row, Eac.HalfBins);
+      Fresh.EnsureRange(0, Fresh.FrameCount);
+      N := 0;
+      for Fr := 0 to Fresh.FrameCount - 1 do
+      begin
+        Eac.ComputeFrame(Reader.Window(Int64(Fr) * HOP, WIN, Src.SampleCount), @Row[0]);
+        for Bin := 0 to High(Row) do
+          if not SameBits(Row[Bin], Fresh.PitchEacAt(Fr, Bin)) then
+            Inc(N);
+        if not SameBits(0.0, Fresh.PitchEacAt(Fr, Fresh.SpectrumSize - 1)) then
+          Inc(N);
+      end;
+      Ok(Format('all %d frames = a serial EAC pass (%d differ)', [Fresh.FrameCount, N]), N = 0);
+      { decimated columns: column c is frame 3 + 5c }
+      Cols := Fresh.EnsureColumns(3, 5, 40);
+      N := 0;
+      for Fr := 0 to Cols - 1 do
+      begin
+        Eac.ComputeFrame(Reader.Window(Int64(3 + 5 * Fr) * HOP, WIN, Src.SampleCount), @Row[0]);
+        for Bin := 0 to High(Row) do
+          if not SameBits(Row[Bin], Fresh.PitchEacAt(Fr, Bin)) then
+            Inc(N);
+      end;
+      Ok(Format('EnsureColumns: %d columns = their own frames (%d differ)', [Cols, N]), (Cols = 40) and (N = 0));
+      Fresh.ClearRange;
+    finally
+      Eac.Free;
+      Reader.Free;
+      Src.Free;
+    end;
+
+    N := SpectrumDiff(A, Fresh);
+    Ok(Format('before the patch: = the fresh open (%d differ)', [N]), N = 0);
+    A.PatchSamples(Chunk, PATCH_AT, PatchSamplesKey('pitch2', 0));
+    Sib.PatchSamples(Chunk, PATCH_AT, PatchSamplesKey('pitch2', 0));
+    N := SpectrumDiff(A, Truth);
+    Ok(Format('after the patch: = the full open of the patched WAV (%d differ)', [N]), N = 0);
+    N := SpectrumDiff(Sib, TruthSib);
+    Ok(Format('another window over the same samples: = the full open of the patched WAV (%d differ)', [N]), N = 0);
+    A.EnsureRange(0, A.FrameCount);
+    Fresh.EnsureRange(0, Fresh.FrameCount);
+    N := 0;
+    for Fr := 0 to A.FrameCount - 1 do
+      for Bin := 0 to A.SpectrumSize - 1 do
+        if not SameBits(A.PitchEacAt(Fr, Bin), Fresh.PitchEacAt(Fr, Bin)) then
+          Inc(N);
+    Ok(Format('control - the patch changes the pitch (%d cells)', [N]), N > 0);
+  finally
+    Sib.Free;
+    A.Free;
+    TruthSib.Free;
+    Truth.Free;
+    Fresh.Free;
+  end;
+end;
+
 { WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
   disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
   samples ever patched (stretches are merged, never duplicated); a clone is independent. }
@@ -954,6 +1064,7 @@ begin
     TestRegistry;
     TestAnalysisEquivalence;
     TestPatch;
+    TestPitchOnDemand;
     TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));

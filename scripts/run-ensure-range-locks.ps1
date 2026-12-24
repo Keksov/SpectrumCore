@@ -13,9 +13,9 @@
   lock always builds from source first (both .bat scripts recompile unconditionally),
   then requires:
     1. SpectrumCoreStreamTests green on the sine fixture (exit 0);
-    2. the one-shot CLI to finish every LAZY data mode (magnitude, phase, uphase)
+    2. the one-shot CLI to finish every LAZY data mode (magnitude, phase, uphase, pitch)
        with exit 0, exactly one footer, and frameCount matching frame lines.
-       (reassignment/pitch stores are eager — out of scope here.)
+       (pitch is lazy since F-0163; the reassignment store is eager — out of scope here.)
   Exit code is non-zero if any section is broken.
 #>
 [CmdletBinding()]
@@ -65,7 +65,7 @@ if ($LASTEXITCODE -ne 0) {
     if (-not (Test-Path -LiteralPath $osExe)) {
         $failures.Add('one-shot exe not produced')
     } else {
-        foreach ($mode in @('magnitude', 'phase', 'uphase')) {
+        foreach ($mode in @('magnitude', 'phase', 'uphase', 'pitch')) {
             $cliArgs = @('--input', $FixtureAbs)
             if ($mode -ne 'magnitude') { $cliArgs += @('--data', $mode) }
             $out = & $osExe @cliArgs 2>$null
