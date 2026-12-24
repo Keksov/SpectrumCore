@@ -5,7 +5,10 @@ program SpectrumCoreAudioReaderTests;
     - flac decodes bit-exact to the equivalent 16-bit WAV (lossless),
     - ogg/vorbis, mp3, opus decode with a sane rate/length + non-trivial RMS
       (lossy: no exact compare);
-    - a WAV that is refused is not left open (F-0166).
+    - a WAV that is refused is not left open (F-0166);
+    - every format opens under a Russian name (F-0170). This program keeps the system's code page,
+      like the one-shot CLI; the worker switches to UTF-8 and is covered by GnauralCore's
+      spectrogram-worker-audit.test.ts.
 
   Usage: SpectrumCoreAudioReaderTests <fixturesDir>
   Needs the uos DLLs (LibSndFile-64 / LibMpg123-64 / LibOpusFile-64) beside the exe
@@ -186,6 +189,57 @@ begin
   end;
 end;
 
+{ F-0170 (SST-D8): each library wants the name in its own encoding; the samples must be those of the
+  same file under a Latin name. }
+procedure TestRussianNames;
+const
+  EXTENSIONS: array[0..4] of string = ('wav', 'flac', 'ogg', 'mp3', 'opus');
+  { "Тихий звук" }
+  RUSSIAN: UnicodeString = #$0422#$0438#$0445#$0438#$0439' '#$0437#$0432#$0443#$043A;
+var
+  Ext, Name, Path, Msg: string;
+  M: TMemoryStream;
+  LatinInfo, Info: TWavInfo;
+  LatinCount, Count: Int64;
+  Latin, Buf: PSingle;
+begin
+  Name := string(RUSSIAN);
+  if UnicodeString(Name) <> RUSSIAN then
+  begin
+    WriteLn('  SKIPPED: Russian names (F-0170) - the system code page ', DefaultSystemCodePage, ' has no Cyrillic');
+    Exit;
+  end;
+  for Ext in EXTENSIONS do
+  begin
+    Path := IncludeTrailingPathDelimiter(GetTempDir(False)) + Format('%s %d.%s', [Name, GetProcessID, Ext]);
+    Latin := nil;
+    Buf := nil;
+    Msg := '';
+    M := TMemoryStream.Create;
+    try
+      M.LoadFromFile(Fx('sine440_1s_mono_44k.' + Ext));
+      M.SaveToFile(Path);
+      Latin := AudioLoadChannel(Fx('sine440_1s_mono_44k.' + Ext), 0, LatinInfo, LatinCount);
+      try
+        Buf := AudioLoadChannel(Path, 0, Info, Count);
+      except
+        on E: Exception do
+          Msg := E.Message;
+      end;
+      Ok(Format('%s under a Russian name: opened %s', [Ext, Msg]), Buf <> nil);
+      Ok(Ext + ' under a Russian name: the same samples', (Buf <> nil) and (Count = LatinCount) and (Count > 0) and
+        (Info.SampleRate = LatinInfo.SampleRate) and (CompareByte(Buf^, Latin^, Count * SizeOf(Single)) = 0));
+    finally
+      if Buf <> nil then
+        FreeMem(Buf);
+      if Latin <> nil then
+        FreeMem(Latin);
+      M.Free;
+      DeleteFile(Path);
+    end;
+  end;
+end;
+
 begin
   if ParamCount < 1 then
   begin
@@ -201,6 +255,7 @@ begin
   TestLossyDecodes('sine440_1s_mono_44k.mp3', 44100, 40000, 48000);
   TestLossyDecodes('sine440_1s_mono_44k.opus', 48000, 45000, 52000);
   TestRefusedWavIsClosed;
+  TestRussianNames;
 
   WriteLn(Format('audio reader tests: %d/%d passed', [Pass, Pass + Fail]));
   if Fail > 0 then

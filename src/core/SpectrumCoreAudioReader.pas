@@ -21,7 +21,8 @@ unit SpectrumCoreAudioReader;
 
   Paths (F-0164): a path is a string in the program's own code page (UTF-8 in the worker, the
   system's in the one-shot CLI). On Windows libsndfile gets it as UTF-16 (sf_wchar_open), because
-  its sf_open reads bytes in the system code page only.
+  its sf_open reads bytes in the system code page only; libopusfile's op_open_file always reads
+  UTF-8 (F-0170). Characters outside the system's code page never reach the one-shot CLI at all.
 }
 
 {$mode objfpc}{$H+}
@@ -476,6 +477,7 @@ const
 var
   Err: cint;
   OF_: TOpusFile;
+  Utf8Path: UTF8String;
   Channels: cint;
   Buf: array of cfloat;
   Got, i: cint;
@@ -487,7 +489,9 @@ begin
     raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [OPUS_DLL]);
 
   Err := 0;
-  OF_ := op_open_file(PAnsiChar(AnsiString(APath)), Err);
+  { Its Windows build decodes the name as UTF-8 itself; in the worker APath already is (SST-D8). }
+  Utf8Path := UTF8Encode(UnicodeString(APath));
+  OF_ := op_open_file(PAnsiChar(Utf8Path), Err);
   if (OF_ = nil) or (Err <> 0) then
     raise EAudioError.CreateFmt('audio: op_open_file failed for %s (err %d)', [APath, Err]);
   try
