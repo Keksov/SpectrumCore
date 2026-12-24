@@ -4,7 +4,8 @@ program SpectrumCoreAudioReaderTests;
     - format detection (wav/flac/ogg by magic; mp3/opus by extension fallback),
     - flac decodes bit-exact to the equivalent 16-bit WAV (lossless),
     - ogg/vorbis, mp3, opus decode with a sane rate/length + non-trivial RMS
-      (lossy: no exact compare).
+      (lossy: no exact compare);
+    - a WAV that is refused is not left open (F-0166).
 
   Usage: SpectrumCoreAudioReaderTests <fixturesDir>
   Needs the uos DLLs (LibSndFile-64 / LibMpg123-64 / LibOpusFile-64) beside the exe
@@ -16,7 +17,7 @@ program SpectrumCoreAudioReaderTests;
 {$apptype console}
 
 uses
-  SysUtils, SpectrumCoreWavReader, SpectrumCoreAudioReader;
+  SysUtils, Classes, SpectrumCoreWavReader, SpectrumCoreAudioReader;
 
 var
   Pass: Integer = 0;
@@ -122,6 +123,69 @@ begin
   end;
 end;
 
+{ F-0166 (SCA-D9): whatever the reason of the refusal, the file is closed — it can be renamed at once —
+  and the reason survives the closing. A good file opens, reads and is closed as before. }
+procedure TestRefusedWavIsClosed;
+var
+  Good: TMemoryStream;
+  Info: TWavInfo;
+  Count: Int64;
+  Path: string;
+
+  procedure Refused(const AName: string; ABytes: Int64; APatchAt: Integer; APatch: Word;
+    AChannel: Integer; const AReason: string);
+  var
+    M: TMemoryStream;
+    Buf: PSingle;
+    Msg: string;
+  begin
+    M := TMemoryStream.Create;
+    try
+      if ABytes > 0 then
+        M.Write(Good.Memory^, ABytes);
+      if APatchAt >= 0 then
+      begin
+        M.Position := APatchAt;
+        M.WriteBuffer(APatch, 2);
+      end;
+      M.SaveToFile(Path);
+    finally
+      M.Free;
+    end;
+    Msg := '';
+    Buf := nil;
+    try
+      Buf := AudioLoadChannel(Path, AChannel, Info, Count);
+    except
+      on E: Exception do
+        Msg := E.Message;
+    end;
+    if Buf <> nil then
+      FreeMem(Buf);
+    Ok(Format('%s: refused (%s)', [AName, Msg]), Pos(AReason, Msg) > 0);
+    Ok(AName + ': the file is not held', RenameFile(Path, Path + '.moved') and RenameFile(Path + '.moved', Path));
+  end;
+
+begin
+  Path := IncludeTrailingPathDelimiter(GetTempDir(False)) + Format('spectrumcore-refused-%d.wav', [GetProcessID]);
+  Good := TMemoryStream.Create;
+  try
+    Good.LoadFromFile(Fx('sine440_1s_mono_44k.wav')); { fmt at 12, data at 36: a plain 44-byte header }
+    Refused('24-bit', Good.Size, 34, 24, 0, '24-bit not supported');
+    Refused('a channel the file has not', Good.Size, -1, 0, 5, 'channel 5 out of range');
+    Refused('a cut header', 20, -1, 0, 0, 'unexpected end of file');
+    Refused('no data chunk', 36, -1, 0, 0, 'could not locate data chunk');
+    Refused('an empty file', 0, -1, 0, 0, 'unexpected end of file');
+    Good.SaveToFile(Path);
+    FreeMem(AudioLoadChannel(Path, 0, Info, Count));
+    Ok('a good file: read whole and not held', (Count = Info.SampleCount) and (Count = 44100) and
+      DeleteFile(Path));
+  finally
+    Good.Free;
+    DeleteFile(Path);
+  end;
+end;
+
 begin
   if ParamCount < 1 then
   begin
@@ -136,6 +200,7 @@ begin
   TestOggDecodes;
   TestLossyDecodes('sine440_1s_mono_44k.mp3', 44100, 40000, 48000);
   TestLossyDecodes('sine440_1s_mono_44k.opus', 48000, 45000, 52000);
+  TestRefusedWavIsClosed;
 
   WriteLn(Format('audio reader tests: %d/%d passed', [Pass, Pass + Fail]));
   if Fail > 0 then

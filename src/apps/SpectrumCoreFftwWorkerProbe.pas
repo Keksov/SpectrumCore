@@ -1194,10 +1194,7 @@ begin
   Opened := False;
   try
     if not WavOpen(APath, WavFile, WavInfo) then
-    begin
-      Opened := True;
       raise Exception.Create('WavReader: could not locate data chunk');
-    end;
     Opened := True;
 
     if (AChannelIdx < 0) or (AChannelIdx >= WavInfo.Channels) then

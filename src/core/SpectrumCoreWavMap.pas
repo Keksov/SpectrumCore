@@ -99,21 +99,16 @@ var
   F: File;
 begin
   FillChar(AInfo, SizeOf(AInfo), 0);
-  FillChar(F, SizeOf(F), 0);
-  TFileRec(F).Mode := fmClosed;
   try
-    try
-      Result := WavOpen(APath, F, AInfo);
-    except
-      on EWavError do
-        Result := False;
-      on EInOutError do
-        Result := False;
-    end;
-  finally
-    if TFileRec(F).Mode <> fmClosed then
-      CloseFile(F);
+    Result := WavOpen(APath, F, AInfo);
+  except
+    on EWavError do
+      Result := False;
+    on EInOutError do
+      Result := False;
   end;
+  if Result then
+    CloseFile(F); { a refused file is already closed (WavOpen) }
 end;
 
 {$IFDEF MSWINDOWS}

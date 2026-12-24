@@ -34,7 +34,9 @@ type
   EWavError = class(Exception);
 
 { Open and parse WAV header. Returns TWavInfo describing the audio data.
-  Raises EWavError on format problems. }
+  Raises EWavError on format problems; False when the file has no data chunk.
+  AFile is open only when the result is True: on False and on any exception it is already closed
+  (F-0166), and the caller must not close it again. }
 function WavOpen(const APath: string; out AFile: File; out AInfo: TWavInfo): Boolean;
 
 { Read up to ACount interleaved frames from current position into ABuffer
@@ -84,7 +86,8 @@ begin
     raise EWavError.Create('WavReader: unexpected end of file');
 end;
 
-function WavOpen(const APath: string; out AFile: File; out AInfo: TWavInfo): Boolean;
+{ The chunk walk of WavOpen over a file just opened; True leaves it at the start of the data. }
+function ReadWavHeader(var AFile: File; out AInfo: TWavInfo): Boolean;
 var
   ChHdr:      TChunkHeader;
   RiffId:     LongWord;
@@ -104,10 +107,6 @@ var
 begin
   Result := False;
   FillChar(AInfo, SizeOf(AInfo), 0);
-
-  AssignFile(AFile, APath);
-  FileMode := 0;
-  Reset(AFile, 1);
 
   ReadExact(AFile, RiffId, 4);
   IsRF64 := (RiffId = RF64_MAGIC);
@@ -210,6 +209,22 @@ begin
   end;
 end;
 
+function WavOpen(const APath: string; out AFile: File; out AInfo: TWavInfo): Boolean;
+begin
+  AssignFile(AFile, APath);
+  FileMode := 0;
+  Reset(AFile, 1);
+  Result := False;
+  try
+    Result := ReadWavHeader(AFile, AInfo);
+  finally
+    { F-0166 (SCA-D9): a refused file must not stay open — the worker lives on, and the file could
+      not be renamed or replaced until it exited. }
+    if not Result then
+      CloseFile(AFile);
+  end;
+end;
+
 function WavReadFrames(var AFile: File; const AInfo: TWavInfo;
   ABuffer: PSingle; ACount: Integer): Integer;
 var
@@ -258,32 +273,39 @@ begin
   if not WavOpen(APath, F, AInfo) then
     raise EWavError.Create('WavReader: could not locate data chunk');
 
-  if (AChannelIdx < 0) or (AChannelIdx >= AInfo.Channels) then
-    raise EWavError.CreateFmt('WavReader: channel %d out of range (file has %d)',
-      [AChannelIdx, AInfo.Channels]);
+  Out_ := nil;
+  try
+    if (AChannelIdx < 0) or (AChannelIdx >= AInfo.Channels) then
+      raise EWavError.CreateFmt('WavReader: channel %d out of range (file has %d)',
+        [AChannelIdx, AInfo.Channels]);
 
-  ASampleCount := AInfo.SampleCount;
-  Out_ := GetMem(ASampleCount * SizeOf(Single));
-  SetLength(Frame, FRAME_BATCH * AInfo.Channels);
+    ASampleCount := AInfo.SampleCount;
+    Out_ := GetMem(ASampleCount * SizeOf(Single));
+    SetLength(Frame, FRAME_BATCH * AInfo.Channels);
 
-  Total := 0;
-  while Total < ASampleCount do
-  begin
-    ReadBatch := FRAME_BATCH;
-    if Total + ReadBatch > ASampleCount then
-      ReadBatch := Integer(ASampleCount - Total);
-    Read_ := WavReadFrames(F, AInfo, @Frame[0], ReadBatch);
-    if Read_ <= 0 then Break;
+    Total := 0;
+    while Total < ASampleCount do
+    begin
+      ReadBatch := FRAME_BATCH;
+      if Total + ReadBatch > ASampleCount then
+        ReadBatch := Integer(ASampleCount - Total);
+      Read_ := WavReadFrames(F, AInfo, @Frame[0], ReadBatch);
+      if Read_ <= 0 then Break;
 
-    for i := 0 to Read_ - 1 do
-      (Out_ + Total + i)^ := Frame[i * AInfo.Channels + AChannelIdx];
+      for i := 0 to Read_ - 1 do
+        (Out_ + Total + i)^ := Frame[i * AInfo.Channels + AChannelIdx];
 
-    Inc(Total, Read_);
+      Inc(Total, Read_);
+    end;
+
+    ASampleCount := Total;
+    Result := Out_;
+    Out_ := nil; { the caller's now }
+  finally
+    if Out_ <> nil then
+      FreeMem(Out_);
+    CloseFile(F);
   end;
-
-  CloseFile(F);
-  ASampleCount := Total;
-  Result := Out_;
 end;
 
 end.
