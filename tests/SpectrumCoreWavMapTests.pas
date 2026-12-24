@@ -18,7 +18,8 @@ program SpectrumCoreWavMapTests;
      copy-on-write case, private memory grows by the patch; the overlay matches an array model.
      F-0163: the pitch (EAC) values are computed on demand — equal to a serial TPitchEac pass bit for
      bit, and a patch reaches them, in the base and in an analysis of the same samples with another
-     window.
+     window. F-0165: reassignment gathers a tone's energy into one bin with every window of the
+     enumeration (rect and dolph excepted: no worse than the plain mode).
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -873,6 +874,103 @@ begin
   end;
 end;
 
+{ Median over the inner frames of the share of a frame's energy that sits in its strongest bin. }
+function MainBinShare(const APath: string; AWindow: TAnalysisWindowFunc; AMode: TAnalysisDataMode): Double;
+const
+  EDGE = 8; { frames the reassignment in time can move energy out of }
+var
+  C: TSpectrumAnalysisConfig;
+  A: TFftwAnalysis;
+  Shares: array of Double;
+  F, Bin, I, J: Integer;
+  E, Peak, Sum, T: Double;
+begin
+  C := Cfg(APath, AMode, 2048, 512, 1, 0);
+  C.WindowFunc := AWindow;
+  A := TFftwAnalysis.Create(C);
+  try
+    A.EnsureRange(0, A.FrameCount);
+    SetLength(Shares, A.FrameCount - 2 * EDGE);
+    for F := 0 to High(Shares) do
+    begin
+      Peak := 0;
+      Sum := 0;
+      for Bin := 0 to A.SpectrumSize - 1 do
+      begin
+        E := Sqr(Double(A.DataValueAt(F + EDGE, Bin)));
+        Sum := Sum + E;
+        if E > Peak then
+          Peak := E;
+      end;
+      if Sum > 0 then
+        Shares[F] := Peak / Sum
+      else
+        Shares[F] := 0;
+    end;
+  finally
+    A.Free;
+  end;
+  for I := 1 to High(Shares) do
+  begin
+    T := Shares[I];
+    J := I - 1;
+    while (J >= 0) and (Shares[J] > T) do
+    begin
+      Shares[J + 1] := Shares[J];
+      Dec(J);
+    end;
+    Shares[J + 1] := T;
+  end;
+  Result := Shares[Length(Shares) div 2];
+end;
+
+{ F-0165 (SCA-D7, SCA-D8): the frequency correction works for every window of the enumeration — a tone
+  between two bins ends up in one. rect and dolph have steps at the edges, where a derivative of the
+  table says nothing: they must only be no worse than the plain mode.
+  SCA-D12: the tables of cauchy and poisson are cut to zero by a step of 5-6 %, so the mirror (negative)
+  frequency of a real tone leaks as far as the tone and pushes some bins to the neighbour, more or
+  less by the phase of the frame. Measured over 24 phases: 93.7-100 %, median 98.4 and 98.3 %; for a
+  tone without the mirror frequency 100 % at every phase. Hence 95 % of the median for these two. }
+procedure TestReassignmentWindows;
+const
+  FRAMES = 44100;
+  TONE_HZ = 100.3 * 44100.0 / 2048.0;
+var
+  S: TWavSpec;
+  D: TBytes;
+  P: PSmallInt;
+  Path: string;
+  W: TAnalysisWindowFunc;
+  I: Integer;
+  Plain, Reassigned, Least: Double;
+begin
+  WriteLn('-- reassignment: every window (F-0165) --');
+  S := Spec(1, 1, 16);
+  SetLength(D, FRAMES * 2);
+  P := PSmallInt(@D[0]);
+  for I := 0 to FRAMES - 1 do
+    P[I] := Round(20000 * Sin(2.0 * Pi * TONE_HZ * I / S.SampleRate));
+  Path := TempDir + 'between_bins.wav';
+  WriteWav(Path, S, @D[0], Length(D));
+  for W := Low(TAnalysisWindowFunc) to High(TAnalysisWindowFunc) do
+  begin
+    Plain := MainBinShare(Path, W, admMagnitude);
+    Reassigned := MainBinShare(Path, W, admReassignment);
+    if W in [awfRect, awfDolph] then
+      Ok(Format('%s (edges are steps): %.1f%% -> %.1f%%, no worse', [AnalysisWindowFuncName(W), 100 * Plain, 100 * Reassigned]),
+        Reassigned >= Plain - 0.001)
+    else
+    begin
+      if W in [awfCauchy, awfPoisson] then
+        Least := 0.95
+      else
+        Least := 0.99;
+      Ok(Format('%s: %.1f%% -> %.1f%% of a frame in one bin (at least %.0f%%)',
+        [AnalysisWindowFuncName(W), 100 * Plain, 100 * Reassigned, 100 * Least]), Reassigned >= Least);
+    end;
+  end;
+end;
+
 { WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
   disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
   samples ever patched (stretches are merged, never duplicated); a clone is independent. }
@@ -1065,6 +1163,7 @@ begin
     TestAnalysisEquivalence;
     TestPatch;
     TestPitchOnDemand;
+    TestReassignmentWindows;
     TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));

@@ -643,6 +643,8 @@ procedure TFftwAnalysis.BuildReassignmentWindows(var AWindow, ATimeWindow,
   ADerivativeWindow: array of Single);
 var
   Index: Integer;
+  PrevIndex: Integer;
+  NextIndex: Integer;
   Theta: Double;
   DerivativeValue: Double;
 begin
@@ -665,7 +667,14 @@ begin
         DerivativeValue := (2.0 * Pi / FWindowSize) *
           ((0.5 * Sin(Theta)) - (0.16 * Sin(2.0 * Theta)));
     else
-      DerivativeValue := 0.0;
+      { F-0165 (SCA-D7): every other window — the central difference of its own table (one-sided at
+        the edges), so a new window needs no formula here. It was 0, and the frequency correction was
+        lost. rect and dolph gain nothing from it: their edges are steps (SCA-D8). The three formulas
+        above stay as they are: the goldens hold their values. }
+      PrevIndex := Max(Index - 1, 0);
+      NextIndex := Min(Index + 1, FWindowSize - 1);
+      DerivativeValue := (Double(AWindow[NextIndex]) - Double(AWindow[PrevIndex])) /
+        Max(NextIndex - PrevIndex, 1);
     end;
     ADerivativeWindow[Index] := DerivativeValue;
   end;
