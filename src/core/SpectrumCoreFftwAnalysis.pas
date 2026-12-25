@@ -173,7 +173,7 @@ type
       AFreqStartHz, AFreqEndHz: Single): TFftwAreaQuery;
     { SF24.1: waveform peaks — min/max envelope + RMS per bucket over [AStartSample,
       AEndSample) split into ABuckets equal spans, from the raw decoded channel samples
-      (lazy modes only). Fills AMin/AMax/ARms (length ABuckets); empty on no data. }
+      (every data mode). Fills AMin/AMax/ARms (length ABuckets); empty on no data. }
     procedure ComputePeaks(AStartSample, AEndSample: Int64; ABuckets: Integer;
       out AMin, AMax, ARms: TFftwSingleArray);
     { incremental-resynth IR8.1: overwrite [ADestStartSample, +patch length) of the decoded
@@ -1346,9 +1346,9 @@ var
   P: PSingle;
 begin
   AMin := nil; AMax := nil; ARms := nil;
-  { Peaks come from the raw channel. A reassignment analysis still answers none, as when it kept
-    no samples. }
-  if (not FLazy) or (FSource = nil) or (ABuckets <= 0) then Exit;
+  { Peaks come from the raw channel, so the data mode does not matter: reassignment holds its samples
+    too (F-0171). }
+  if (FSource = nil) or (ABuckets <= 0) then Exit;
   s := AStartSample;
   if s < 0 then s := 0;
   if s > FSampleCount then s := FSampleCount;

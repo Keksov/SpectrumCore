@@ -22,6 +22,7 @@ program SpectrumCoreWavMapTests;
      enumeration (rect and dolph excepted: no worse than the plain mode). SSC1.2: a reassignment
      analysis holds the samples and no table of plain magnitudes; its point and area queries give the
      magnitudes of the plain mode bit for bit, its tiles never compute them, and a patch is refused.
+     F-0171: its peaks are the plain mode's bit for bit — the waveform is drawn from the samples.
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -1090,6 +1091,58 @@ begin
     (not SharedSamplesHeld(Key)) and (DecodedSamplesBytes = Before) and (WavMapCount = 0));
 end;
 
+{ F-0171 (RWV-D2): the waveform is drawn from the samples, so a reassignment analysis answers the same
+  peaks as the plain mode. Two empty answers would compare equal, hence the count and the level first. }
+procedure TestReassignmentPeaks;
+const
+  FIXTURES: array[0..2] of string = ('chirp_20_8000_3s.wav', 'stereo_440_880_1s.wav', 'stereo_440_880_1s.wav');
+  CHANNELS: array[0..2] of Integer = (0, 0, 1);
+  BUCKETS: array[0..2] of Integer = (500, 777, 1);
+var
+  R, M: TFftwAnalysis;
+  PeakMin, PeakMax, PeakRms: TFftwSingleArray;
+  Map: Boolean;
+  C, K, I, N: Integer;
+  First, Last: Int64;
+  Top: Single;
+  Name: string;
+begin
+  WriteLn('-- reassignment: peaks (F-0171) --');
+  for Map := False to True do
+    for C := 0 to High(FIXTURES) do
+    begin
+      Name := Format('%s ch%d %s', [FIXTURES[C], CHANNELS[C], BoolToStr(Map, 'mapped', 'copy')]);
+      R := TFftwAnalysis.Create(Cfg(FixturesDir + FIXTURES[C], admReassignment, 2048, 512, 1, CHANNELS[C]), '', Map);
+      M := TFftwAnalysis.Create(Cfg(FixturesDir + FIXTURES[C], admMagnitude, 2048, 512, 1, CHANNELS[C]), '', Map);
+      try
+        for K := 0 to High(BUCKETS) do
+        begin
+          { the whole file, then a stretch of it }
+          First := 0;
+          Last := R.SampleCount;
+          if K = 1 then
+          begin
+            First := 1003;
+            Last := 30011;
+          end;
+          R.ComputePeaks(First, Last, BUCKETS[K], PeakMin, PeakMax, PeakRms);
+          Top := 0;
+          for I := 0 to High(PeakMax) do
+            if PeakMax[I] > Top then
+              Top := PeakMax[I];
+          Ok(Format('%s: %d of %d buckets, top %.3f', [Name, Length(PeakMin), BUCKETS[K], Top]),
+            (Length(PeakMin) = BUCKETS[K]) and (Length(PeakMax) = BUCKETS[K]) and
+            (Length(PeakRms) = BUCKETS[K]) and (Top > 0.01));
+          N := CountPeaksDiff(R, M, First, Last, BUCKETS[K]);
+          Ok(Format('%s: %d buckets are the plain mode''s (%d differ)', [Name, BUCKETS[K], N]), N = 0);
+        end;
+      finally
+        M.Free;
+        R.Free;
+      end;
+    end;
+end;
+
 { WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
   disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
   samples ever patched (stretches are merged, never duplicated); a clone is independent. }
@@ -1284,6 +1337,7 @@ begin
     TestPitchOnDemand;
     TestReassignmentWindows;
     TestReassignmentOnDemandMagnitudes;
+    TestReassignmentPeaks;
     TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));

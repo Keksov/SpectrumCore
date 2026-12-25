@@ -150,7 +150,8 @@ evicted tile is recomputed bit-identically on the next request. All additive.
 ### `get-peaks`
 
 Waveform envelope for a time range, computed from the raw decoded channel samples (SF24.1):
-min / max / RMS per bucket. This is the backend-computed waveform — the caller never reads
+min / max / RMS per bucket, the same in every `data` mode, `reassign` included (F-0171).
+This is the backend-computed waveform — the caller never reads
 the audio itself.
 
 Request:
