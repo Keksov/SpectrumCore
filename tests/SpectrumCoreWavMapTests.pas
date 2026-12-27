@@ -23,6 +23,8 @@ program SpectrumCoreWavMapTests;
      analysis holds the samples and no table of plain magnitudes; its point and area queries give the
      magnitudes of the plain mode bit for bit, its tiles never compute them, and a patch is refused.
      F-0171: its peaks are the plain mode's bit for bit — the waveform is drawn from the samples.
+     SWS2.1: the threaded pass equals the serial one it replaced (kept here) bit for bit at any number
+     of threads and any block; an error of a thread reaches the caller and leaves nothing behind.
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
@@ -36,7 +38,7 @@ program SpectrumCoreWavMapTests;
 uses
   SysUtils, Classes, Math,
   SpectrumCoreWavReader, SpectrumCoreWavMap, SpectrumCoreSampleSource,
-  SpectrumCoreAnalysisConfig, SpectrumCoreFftwAnalysis, SpectrumCorePitchEac;
+  SpectrumCoreAnalysisConfig, SpectrumCoreFftwAnalysis, SpectrumCorePitchEac, SpectrumCoreFftw3f;
 
 var
   Pass: Integer = 0;
@@ -1143,6 +1145,275 @@ begin
     end;
 end;
 
+{ SWS2.1 (SWS-D5, SWS-D9): the threaded reassignment pass against the serial one it replaced. }
+
+type
+  { Noise and two tones in memory; Read raises when it is asked for the sample FailAt. }
+  TProbeSource = class(TSampleSource)
+  public
+    Samples: array of Single;
+    FailAt: Int64;  { -1 = never }
+    constructor Create(ACount: Integer);
+    procedure Read(AStart: Int64; ACount: Integer; ADest: PSingle); override;
+    function PrivateBytes: Int64; override;
+  end;
+
+constructor TProbeSource.Create(ACount: Integer);
+var
+  I: Integer;
+  X: LongWord;
+begin
+  inherited Create;
+  FSampleCount := ACount;
+  FailAt := -1;
+  SetLength(Samples, ACount);
+  X := 2463534242;
+  for I := 0 to ACount - 1 do
+  begin
+    X := X xor (X shl 13);
+    X := X xor (X shr 17);
+    X := X xor (X shl 5);
+    Samples[I] := 0.4 * Sin(I * 0.05) + 0.2 * Sin(I * 0.9) + 0.3 * ((X and $FFFF) / 65536 - 0.5);
+  end;
+end;
+
+procedure TProbeSource.Read(AStart: Int64; ACount: Integer; ADest: PSingle);
+begin
+  if (FailAt >= AStart) and (FailAt < AStart + ACount) then
+    raise Exception.Create('probe: read failed');
+  Move(Samples[AStart], ADest^, Int64(ACount) * SizeOf(Single));
+end;
+
+function TProbeSource.PrivateBytes: Int64;
+begin
+  Result := Int64(Length(Samples)) * SizeOf(Single);
+end;
+
+{ The pass as it was before SWS2.1, kept word for word as the reference: one thread, every addition
+  straight into the table, in the order of source frames and bins. }
+procedure SerialReassignedTable(ASource: TSampleSource; const AWindow, ATimeWindow,
+  ADerivativeWindow: array of Single; AHopSize, AFftLength, AFrameCount: Integer; ADest: PSingle);
+var
+  Reader: TSampleBlockReader;
+  Frame, InBuf, InWindow, Cell: PSingle;
+  OutBuf: PFftwfComplex;
+  Plan: TFftwfPlan;
+  SpectrumBins, DerivativeBins: array of TFftwfComplex;
+  WindowSize, SpectrumSize, FrameIdx, BinIdx, CorrectedFrame, CorrectedBin: Integer;
+  Power, FreqCorrection, TimeCorrection, DenomRe, DenomIm, NumRe, NumIm, Epsilon: Double;
+  Sum: Single;
+
+  procedure RunWindow(const AShape: array of Single);
+  var
+    I: Integer;
+  begin
+    for I := 0 to WindowSize - 1 do
+      InWindow[I] := Frame[I] * AShape[I];
+    fftwf_execute(Plan);
+  end;
+
+begin
+  Epsilon := 1e-16;
+  WindowSize := Length(AWindow);
+  SpectrumSize := (AFftLength div 2) + 1;
+  FillChar(ADest^, Int64(AFrameCount) * SpectrumSize * SizeOf(Single), 0);
+  SetLength(SpectrumBins, SpectrumSize);
+  SetLength(DerivativeBins, SpectrumSize);
+  InBuf := PSingle(FftwfAlloc(AFftLength * SizeOf(Single)));
+  OutBuf := PFftwfComplex(FftwfAlloc(SpectrumSize * SizeOf(TFftwfComplex)));
+  Plan := fftwf_plan_dft_r2c_1d(AFftLength, InBuf, OutBuf, FFTWF_ESTIMATE);
+  Reader := TSampleBlockReader.Create(ASource);
+  try
+    FillChar(InBuf^, AFftLength * SizeOf(Single), 0);
+    InWindow := InBuf + (AFftLength - WindowSize) div 2;
+    for FrameIdx := 0 to AFrameCount - 1 do
+    begin
+      Frame := Reader.Window(Int64(FrameIdx) * AHopSize, WindowSize, ASource.SampleCount);
+      RunWindow(AWindow);
+      Move(OutBuf^, SpectrumBins[0], SpectrumSize * SizeOf(TFftwfComplex));
+      RunWindow(ADerivativeWindow);
+      Move(OutBuf^, DerivativeBins[0], SpectrumSize * SizeOf(TFftwfComplex));
+      RunWindow(ATimeWindow);
+      for BinIdx := 0 to SpectrumSize - 1 do
+      begin
+        DenomRe := SpectrumBins[BinIdx].Re;
+        if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+          DenomIm := 0.0
+        else
+          DenomIm := SpectrumBins[BinIdx].Im;
+        Power := (DenomRe * DenomRe) + (DenomIm * DenomIm);
+        if Power < Epsilon then
+          Continue;
+        NumRe := DerivativeBins[BinIdx].Re;
+        if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+          NumIm := 0.0
+        else
+          NumIm := DerivativeBins[BinIdx].Im;
+        FreqCorrection := -(AFftLength / (2.0 * Pi)) *
+          ((-NumRe * DenomIm + NumIm * DenomRe) / Power);
+        CorrectedBin := Floor(BinIdx + FreqCorrection + 0.5);
+        if (CorrectedBin < 0) or (CorrectedBin >= SpectrumSize) then
+          Continue;
+        NumRe := OutBuf[BinIdx].Re;
+        if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+          NumIm := 0.0
+        else
+          NumIm := OutBuf[BinIdx].Im;
+        TimeCorrection := (NumRe * DenomRe + NumIm * DenomIm) / Power;
+        CorrectedFrame := Floor(0.5 + FrameIdx + (TimeCorrection / AHopSize));
+        if (CorrectedFrame < 0) or (CorrectedFrame >= AFrameCount) then
+          Continue;
+        Cell := ADest + Int64(CorrectedFrame) * SpectrumSize + CorrectedBin;
+        Cell^ := Cell^ + Power;
+      end;
+    end;
+  finally
+    Reader.Free;
+    fftwf_destroy_plan(Plan);
+    FftwfRelease(OutBuf);
+    FftwfRelease(InBuf);
+  end;
+  for FrameIdx := 0 to AFrameCount - 1 do
+    for BinIdx := 0 to SpectrumSize - 1 do
+    begin
+      Cell := ADest + Int64(FrameIdx) * SpectrumSize + BinIdx;
+      Sum := Cell^;
+      if Sum <= 0.0 then
+        Cell^ := 0.0
+      else if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+        Cell^ := Sqrt(Sum) / WindowSize
+      else
+        Cell^ := Sqrt(Sum) * 2.0 / WindowSize;
+    end;
+end;
+
+{$ifdef WINDOWS}
+function GetProcessHandleCount(AProcess: THandle; out ACount: LongWord): LongBool; stdcall; external 'kernel32';
+{$endif}
+
+{ Threads and events of the process are kernel handles on Windows; elsewhere only the heap is counted. }
+function OpenHandles: Int64;
+{$ifdef WINDOWS}
+var
+  Count: LongWord;
+{$endif}
+begin
+  Result := 0;
+  {$ifdef WINDOWS}
+  if GetProcessHandleCount(THandle(-1), Count) then
+    Result := Count;
+  {$endif}
+end;
+
+procedure TestReassignmentThreads;
+const
+  WINDOW = 512;
+  HOP = 128;
+  FRAMES = 200;
+  THREADS: array[0..5] of Integer = (1, 2, 3, 7, 16, 32);
+  BLOCK_FRAMES: array[0..3] of Integer = (1, 7, 64, FRAMES);
+var
+  Source: TProbeSource;
+  Shape, TimeShape, DerivativeShape, Want, Got: array of Single;
+  ZeroPad, FftLength, SpectrumSize, T, B, C, Frames_, Diff, NonZero, RunIdx: Integer;
+  FrameBytes: Int64;
+  Heap, HeapAfter: PtrUInt;
+  Handles, HandlesAfter: Int64;
+  Error: string;
+
+  procedure Compare(const AName: string; AFrames, AThreads: Integer; ABlockBytes: Int64);
+  var
+    I: Integer;
+  begin
+    { a value the pass must overwrite everywhere: the table comes from GetMem }
+    for I := 0 to High(Got) do
+      Got[I] := NaN;
+    ComputeReassignedTable(Source, Shape, TimeShape, DerivativeShape, HOP, FftLength, AFrames,
+      @Got[0], AThreads, ABlockBytes);
+    Diff := 0;
+    for I := 0 to AFrames * SpectrumSize - 1 do
+      if not SameBits(Want[I], Got[I]) then
+        Inc(Diff);
+    Ok(Format('%s: equal to the serial pass (%d differ)', [AName, Diff]), Diff = 0);
+  end;
+
+begin
+  WriteLn('-- reassignment: threads and blocks (SWS2.1) --');
+  Source := TProbeSource.Create((FRAMES - 1) * HOP + WINDOW);
+  try
+    SetLength(Shape, WINDOW);
+    SetLength(TimeShape, WINDOW);
+    SetLength(DerivativeShape, WINDOW);
+    BuildReassignmentWindows(awfHann, WINDOW, Shape, TimeShape, DerivativeShape);
+    ZeroPad := 1;
+    while ZeroPad <= 4 do
+    begin
+      FftLength := WINDOW * ZeroPad;
+      SpectrumSize := (FftLength div 2) + 1;
+      FrameBytes := Int64(SpectrumSize) * 16;
+      SetLength(Want, FRAMES * SpectrumSize);
+      SetLength(Got, FRAMES * SpectrumSize);
+      SerialReassignedTable(Source, Shape, TimeShape, DerivativeShape, HOP, FftLength, FRAMES, @Want[0]);
+      NonZero := 0;
+      for C := 0 to High(Want) do
+        if Want[C] > 0 then
+          Inc(NonZero);
+      Ok(Format('zp%d: the reference has %d values above zero', [ZeroPad, NonZero]), NonZero > FRAMES * 10);
+      for T := 0 to High(THREADS) do
+        for B := 0 to High(BLOCK_FRAMES) do
+          Compare(Format('zp%d, %d threads, blocks of %d frames', [ZeroPad, THREADS[T], BLOCK_FRAMES[B]]),
+            FRAMES, THREADS[T], FrameBytes * BLOCK_FRAMES[B]);
+      Compare(Format('zp%d, the pass''s own threads and block', [ZeroPad]), FRAMES, 0, REASSIGN_BLOCK_BYTES);
+      { fewer frames than threads; a block smaller than one frame }
+      for Frames_ := 1 to 3 do
+      begin
+        SerialReassignedTable(Source, Shape, TimeShape, DerivativeShape, HOP, FftLength, Frames_, @Want[0]);
+        Compare(Format('zp%d, %d frames, 16 threads', [ZeroPad, Frames_]), Frames_, 16, REASSIGN_BLOCK_BYTES);
+        Compare(Format('zp%d, %d frames, block of 1 byte', [ZeroPad, Frames_]), Frames_, 16, 1);
+      end;
+      ZeroPad := ZeroPad * 2;
+    end;
+
+    { an error of a thread: the frame 150 lies in the third block of 64 frames, not in the first slot }
+    Handles := 0;
+    HandlesAfter := 0;
+    Heap := 0;
+    for T := 0 to High(THREADS) do
+    begin
+      for RunIdx := 0 to 2 do  { the first run warms the heap and the runtime up }
+      begin
+        Source.FailAt := 150 * HOP + WINDOW - 1;
+        Error := '';
+        try
+          ComputeReassignedTable(Source, Shape, TimeShape, DerivativeShape, HOP, FftLength, FRAMES,
+            @Got[0], THREADS[T], FrameBytes * 64);
+        except
+          on E: Exception do
+            Error := E.Message;
+        end;
+        C := Pos('probe: read failed', Error);
+        Error := '';
+        HeapAfter := GetFPCHeapStatus.CurrHeapUsed;
+        HandlesAfter := OpenHandles;
+        if RunIdx = 0 then
+        begin
+          Heap := HeapAfter;
+          Handles := HandlesAfter;
+        end;
+      end;
+      Ok(Format('%d threads: the error of a frame reaches the caller', [THREADS[T]]), C > 0);
+      Ok(Format('%d threads: nothing is left after the error (heap %d, handles %d)', [THREADS[T],
+        Int64(HeapAfter) - Int64(Heap), HandlesAfter - Handles]),
+        (HeapAfter = Heap) and (HandlesAfter = Handles));
+      Source.FailAt := -1;
+      SerialReassignedTable(Source, Shape, TimeShape, DerivativeShape, HOP, FftLength, FRAMES, @Want[0]);
+      Compare(Format('%d threads: the next call after the error', [THREADS[T]]), FRAMES, THREADS[T], FrameBytes * 64);
+    end;
+  finally
+    Source.Free;
+  end;
+end;
+
 { WMM1.2: TOverlaySampleSource against a plain array — 300 random patches (overlapping, touching,
   disjoint, inside one another); reads equal the model bit for bit, private memory = exactly the
   samples ever patched (stretches are merged, never duplicated); a clone is independent. }
@@ -1338,6 +1609,7 @@ begin
     TestReassignmentWindows;
     TestReassignmentOnDemandMagnitudes;
     TestReassignmentPeaks;
+    TestReassignmentThreads;
     TestOverlayModel;
     if ParamCount >= 2 then
       TestBigWav(ParamStr(2));

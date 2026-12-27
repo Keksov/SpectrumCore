@@ -121,9 +121,6 @@ type
     function BufferValueAt(ABuffer: PSingle; AFrameIndex, ABinIndex: Integer): Single; inline;
     function InterpolatedBufferValueAtFrequency(ABuffer: PSingle;
       AFrameIndex: Integer; AFrequencyHz: Single): Single;
-    procedure BuildReassignmentWindows(var AWindow, ATimeWindow,
-      ADerivativeWindow: array of Single);
-    procedure FinalizeReassignedMagnitudes;
     procedure UnwrapFramePhases(AWrapped, AUnwrapped: PSingle);
     procedure DefaultViewBins(out ABinStart, ABinCount: Integer);
     procedure FreeRangeBuffers;
@@ -244,6 +241,21 @@ function SharedSamplesHeld(const AKey: string): Boolean;
 function DecodedSamplesBytes: Int64;
 { WMM-D7: bytes of WAV audio data mapped right now, each file counted once (for the trace). }
 function MappedSamplesBytes: Int64;
+
+const
+  { SWS-D6: the buffer of one block of the reassignment pass; a bigger one gains almost nothing. }
+  REASSIGN_BLOCK_BYTES = 32 * 1024 * 1024;
+
+{ The three windows of the reassignment method: the analysis window, the window times the sample
+  offset, and the window's derivative. Every array holds AWindowSize values. }
+procedure BuildReassignmentWindows(AWindowFunc: TAnalysisWindowFunc; AWindowSize: Integer;
+  var AWindow, ATimeWindow, ADerivativeWindow: array of Single);
+{ SWS-D9: the reassigned magnitudes of AFrameCount frames of ASource into ADest (AFrameCount rows of
+  AFftLength div 2 + 1 values). AThreads = 0: as many as the processors and the frames justify. The
+  values do not depend on AThreads and ABlockBytes. An error of any thread raises here. }
+procedure ComputeReassignedTable(ASource: TSampleSource; const AWindow, ATimeWindow,
+  ADerivativeWindow: array of Single; AHopSize, AFftLength, AFrameCount: Integer; ADest: PSingle;
+  AThreads: Integer = 0; ABlockBytes: Int64 = REASSIGN_BLOCK_BYTES);
 
 implementation
 
@@ -380,12 +392,18 @@ begin
   fftwf_execute(APlan);
 end;
 
+const
+  { Fewer frames per thread are not worth starting it (SWS-D7). Measured 2026-12-28 on 16 logical
+    processors, window 2048: 1 s of sound opens in 5.5 ms with 4 frames per thread, 3.7 with 16, 4.0
+    with 32, 4.5 with 64; 4 s in 7.5 ms with 16, 6.5 with 32. }
+  REASSIGN_MIN_THREAD_FRAMES = 32;
+
 type
   { SF6.3 (opt B): one worker thread computes the standard STFT (magnitude, and
     phase/uphase when needed) for a contiguous frame range. Frames are independent
     (disjoint output rows), so this parallelizes cleanly; each worker owns its own
-    FFTW plan + in/out buffers. Reassignment (scatter writes to arbitrary frames)
-    stays serial and is not routed here. In the pitch mode the thread also computes the
+    FFTW plan + in/out buffers. Reassignment writes to arbitrary frames and has a pass
+    of its own, ComputeReassignedTable. In the pitch mode the thread also computes the
     frame's EAC spectrum from the same window (SCA-D2), with a TPitchEac of its own. }
   TStftFrameWorker = class(TThread)
   public
@@ -655,8 +673,8 @@ begin
     (BufferValueAt(ABuffer, AFrameIndex, RightIndex) * Alpha);
 end;
 
-procedure TFftwAnalysis.BuildReassignmentWindows(var AWindow, ATimeWindow,
-  ADerivativeWindow: array of Single);
+procedure BuildReassignmentWindows(AWindowFunc: TAnalysisWindowFunc; AWindowSize: Integer;
+  var AWindow, ATimeWindow, ADerivativeWindow: array of Single);
 var
   Index: Integer;
   PrevIndex: Integer;
@@ -664,23 +682,23 @@ var
   Theta: Double;
   DerivativeValue: Double;
 begin
-  if (Length(AWindow) <> FWindowSize) or
-     (Length(ATimeWindow) <> FWindowSize) or
-     (Length(ADerivativeWindow) <> FWindowSize) then
+  if (Length(AWindow) <> AWindowSize) or
+     (Length(ATimeWindow) <> AWindowSize) or
+     (Length(ADerivativeWindow) <> AWindowSize) then
     raise Exception.Create('FFTW analysis: reassignment window buffer length mismatch');
 
-  BuildAnalysisWindowLut(FConfig.WindowFunc, FWindowSize, AWindow);
-  for Index := 0 to FWindowSize - 1 do
+  BuildAnalysisWindowLut(AWindowFunc, AWindowSize, AWindow);
+  for Index := 0 to AWindowSize - 1 do
   begin
-    ATimeWindow[Index] := AWindow[Index] * (Index - (FWindowSize div 2));
-    Theta := 2.0 * Pi * Index / FWindowSize;
-    case FConfig.WindowFunc of
+    ATimeWindow[Index] := AWindow[Index] * (Index - (AWindowSize div 2));
+    Theta := 2.0 * Pi * Index / AWindowSize;
+    case AWindowFunc of
       awfHann:
-        DerivativeValue := (Pi / FWindowSize) * Sin(Theta);
+        DerivativeValue := (Pi / AWindowSize) * Sin(Theta);
       awfHamming:
-        DerivativeValue := (0.92 * Pi / FWindowSize) * Sin(Theta);
+        DerivativeValue := (0.92 * Pi / AWindowSize) * Sin(Theta);
       awfBlackman:
-        DerivativeValue := (2.0 * Pi / FWindowSize) *
+        DerivativeValue := (2.0 * Pi / AWindowSize) *
           ((0.5 * Sin(Theta)) - (0.16 * Sin(2.0 * Theta)));
     else
       { F-0165 (SCA-D7): every other window — the central difference of its own table (one-sided at
@@ -688,40 +706,11 @@ begin
         lost. rect and dolph gain nothing from it: their edges are steps (SCA-D8). The three formulas
         above stay as they are: the goldens hold their values. }
       PrevIndex := Max(Index - 1, 0);
-      NextIndex := Min(Index + 1, FWindowSize - 1);
+      NextIndex := Min(Index + 1, AWindowSize - 1);
       DerivativeValue := (Double(AWindow[NextIndex]) - Double(AWindow[PrevIndex])) /
         Max(NextIndex - PrevIndex, 1);
     end;
     ADerivativeWindow[Index] := DerivativeValue;
-  end;
-end;
-
-procedure TFftwAnalysis.FinalizeReassignedMagnitudes;
-var
-  FrameIdx: Integer;
-  BinIdx: Integer;
-  MagnitudePtr: PSingle;
-  Power: Single;
-begin
-  if FReassignedMagnitudeData = nil then
-    Exit;
-
-  for FrameIdx := 0 to FFrameCount - 1 do
-  begin
-    MagnitudePtr := FReassignedMagnitudeData + Int64(FrameIdx) * FSpectrumSize;
-    for BinIdx := 0 to FSpectrumSize - 1 do
-    begin
-      Power := MagnitudePtr[BinIdx];
-      if Power <= 0.0 then
-      begin
-        MagnitudePtr[BinIdx] := 0.0;
-        Continue;
-      end;
-      if (BinIdx = 0) or (BinIdx = FSpectrumSize - 1) then
-        MagnitudePtr[BinIdx] := Sqrt(Power) / FWindowSize
-      else
-        MagnitudePtr[BinIdx] := Sqrt(Power) * 2.0 / FWindowSize;
-    end;
   end;
 end;
 
@@ -755,20 +744,120 @@ begin
     FFftLength, ABinStart, ABinCount);
 end;
 
-{ The reassigned table of the whole file: the energy of every frame and bin goes to the frame and bin
-  its phase derivatives point at. It scatters into other frames, so it is one serial pass and not a
-  part of ComputeStandardStftParallel. The plain magnitudes are not kept (SSC-D2). }
-procedure TFftwAnalysis.ComputeReassigned;
+{ ---------- the reassigned table (SWS-D5..SWS-D9) ----------
+
+  Every frame and bin adds its energy to the frame and bin its phase derivatives point at, often in
+  another frame, and the accumulator is Single: the sum depends on the ORDER of the additions. So the
+  file goes block by block, and a block takes two passes on the same threads: they compute the
+  corrections of their own frames into a buffer (target frame, target bin, energy as Double), then
+  each one lays the whole buffer out into its own band of target bins, walking it in the source
+  order. Every cell gets the same terms in the same order as a serial pass, whatever the number of
+  threads and the size of a block. }
+
+type
+  TReassignEntry = record
+    Frame: Integer;
+    Bin: Integer;
+    Power: Double;
+  end;
+  PReassignEntry = ^TReassignEntry;
+
+  TReassignPhase = (rpClear, rpCompute, rpScatter, rpFinalize);
+
+  { What the whole pass shares; read-only while the threads run. }
+  TReassignPass = record
+    Source: TSampleSource;
+    Window: PSingle;
+    TimeWindow: PSingle;
+    DerivativeWindow: PSingle;
+    WindowSize: Integer;
+    HopSize: Integer;
+    FftLength: Integer;
+    SpectrumSize: Integer;
+    FrameCount: Integer;
+    Dest: PSingle;
+    ExceptionMask: TFPUExceptionMask;
+  end;
+  PReassignPass = ^TReassignPass;
+
+  { One share of the work: its frames, its band of target bins, its FFT plan and buffers. }
+  TReassignSlot = class
+  private
+    procedure Clear;
+    procedure Compute;
+    procedure Scatter;
+    procedure Finalize;
+  public
+    Pass: PReassignPass;
+    Phase: TReassignPhase;
+    Plan: TFftwfPlan;
+    InBuf: PSingle;
+    OutBuf: PFftwfComplex;
+    SpectrumBins: array of TFftwfComplex;
+    DerivativeBins: array of TFftwfComplex;
+    Reader: TSampleBlockReader;
+    FirstFrame: Integer;      { [FirstFrame, EndFrame) of the current phase }
+    EndFrame: Integer;
+    FirstBin: Integer;        { the band of target bins, [FirstBin, EndBin) }
+    EndBin: Integer;
+    Entries: PReassignEntry;  { this slot's part of the block buffer }
+    EntryCount: Int64;
+    Slots: array of TReassignSlot;  { every slot in the frame order, for the scatter }
+    ErrorMsg: string;
+    destructor Destroy; override;
+    procedure Run;
+  end;
+
+  { Lives for the whole pass and runs its slot once per Go: creating threads per block costs about
+    half of the gain on long files (SWS-D7). }
+  TReassignThread = class(TThread)
+  private
+    FSlot: TReassignSlot;
+    FGo: PRTLEvent;
+    FDone: PRTLEvent;
+    FQuit: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(ASlot: TReassignSlot);
+    destructor Destroy; override;
+    procedure Go;
+    procedure WaitDone;
+  end;
+
+destructor TReassignSlot.Destroy;
+begin
+  Reader.Free;
+  if Plan <> nil then
+    fftwf_destroy_plan(Plan);
+  if OutBuf <> nil then
+    FftwfRelease(OutBuf);
+  if InBuf <> nil then
+    FftwfRelease(InBuf);
+  inherited Destroy;
+end;
+
+procedure TReassignSlot.Clear;
+begin
+  FillChar((Pass^.Dest + Int64(FirstFrame) * Pass^.SpectrumSize)^,
+    Int64(EndFrame - FirstFrame) * Pass^.SpectrumSize * SizeOf(Single), 0);
+end;
+
+procedure TReassignSlot.Compute;
+const
+  Epsilon = Double(1e-16);
 var
-  Reader: TSampleBlockReader;
   Frame: PSingle;
-  InMem: Pointer;
-  OutMem: Pointer;
   InWindow: PSingle;
-  OutBuf: PFftwfComplex;
-  Plan: TFftwfPlan;
+  Entry: PReassignEntry;
+  Horizon: Int64;
   FrameIdx: Integer;
   BinIdx: Integer;
+  WindowSize: Integer;
+  HopSize: Integer;
+  FftLength: Integer;
+  SpectrumSize: Integer;
+  FrameCount: Integer;
   CorrectedFrame: Integer;
   CorrectedBin: Integer;
   Power: Double;
@@ -778,100 +867,315 @@ var
   DenomIm: Double;
   NumRe: Double;
   NumIm: Double;
-  ReassignedDest: PSingle;
-  TimeWindow: array of Single;
-  DerivativeWindow: array of Single;
-  SpectrumBins: array of TFftwfComplex;
-  DerivativeBins: array of TFftwfComplex;
-  Epsilon: Double;
 begin
-  Epsilon := 1e-16;
-  FReassignedMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
-  FillChar(FReassignedMagnitudeData^,
-    Int64(FFrameCount) * FSpectrumSize * SizeOf(Single), 0);
-  SetLength(TimeWindow, FWindowSize);
-  SetLength(DerivativeWindow, FWindowSize);
-  BuildReassignmentWindows(FWindowLut, TimeWindow, DerivativeWindow);
-  SetLength(SpectrumBins, FSpectrumSize);
-  SetLength(DerivativeBins, FSpectrumSize);
+  EntryCount := 0;
+  if FirstFrame >= EndFrame then
+    Exit;
+  WindowSize := Pass^.WindowSize;
+  HopSize := Pass^.HopSize;
+  FftLength := Pass^.FftLength;
+  SpectrumSize := Pass^.SpectrumSize;
+  FrameCount := Pass^.FrameCount;
+  { Zero-padding: the windowed samples sit centered inside the FFT buffer; the padding stays zero. }
+  InWindow := InBuf + (FftLength - WindowSize) div 2;
+  { WMM-D2: a reader slides over this slot's frames; the three windowings of a frame read the same
+    pointer. }
+  Horizon := Int64(EndFrame - 1) * HopSize + WindowSize;
+  Entry := Entries;
 
-  Reader := nil;
-  InMem := nil;
-  OutMem := nil;
-  Plan := nil;
-  try
-    InMem := FftwfAlloc(FFftLength * SizeOf(Single));
-    OutMem := FftwfAlloc(FSpectrumSize * SizeOf(TFftwfComplex));
-    OutBuf := PFftwfComplex(OutMem);
-    Plan := fftwf_plan_dft_r2c_1d(FFftLength, PSingle(InMem), OutBuf, FFTWF_ESTIMATE);
-    if Plan = nil then
-      raise Exception.Create('FFTW analysis: failed to create r2c plan');
+  for FrameIdx := FirstFrame to EndFrame - 1 do
+  begin
+    Frame := Reader.Window(Int64(FrameIdx) * HopSize, WindowSize, Horizon);
+    ExecuteWindowed(Plan, Frame, Pass^.Window, InWindow, WindowSize);
+    Move(OutBuf^, SpectrumBins[0], SpectrumSize * SizeOf(TFftwfComplex));
+    ExecuteWindowed(Plan, Frame, Pass^.DerivativeWindow, InWindow, WindowSize);
+    Move(OutBuf^, DerivativeBins[0], SpectrumSize * SizeOf(TFftwfComplex));
+    ExecuteWindowed(Plan, Frame, Pass^.TimeWindow, InWindow, WindowSize);
 
-    { Zero-padding: the windowed FWindowSize samples sit centered inside the
-      FFftLength FFT buffer; the padding stays zero. }
-    FillChar(InMem^, FFftLength * SizeOf(Single), 0);
-    InWindow := PSingle(InMem) + (FFftLength - FWindowSize) div 2;
-    { WMM-D2: one sliding reader for the whole pass; the three windowings of a frame read the
-      same pointer. }
-    Reader := TSampleBlockReader.Create(FSource);
-
-    for FrameIdx := 0 to FFrameCount - 1 do
+    for BinIdx := 0 to SpectrumSize - 1 do
     begin
-      Frame := Reader.Window(Int64(FrameIdx) * FHopSize, FWindowSize, FSampleCount);
-      ExecuteWindowed(Plan, Frame, @FWindowLut[0], InWindow, FWindowSize);
-      Move(OutBuf^, SpectrumBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
-      ExecuteWindowed(Plan, Frame, @DerivativeWindow[0], InWindow, FWindowSize);
-      Move(OutBuf^, DerivativeBins[0], FSpectrumSize * SizeOf(TFftwfComplex));
-      ExecuteWindowed(Plan, Frame, @TimeWindow[0], InWindow, FWindowSize);
+      DenomRe := SpectrumBins[BinIdx].Re;
+      if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+        DenomIm := 0.0
+      else
+        DenomIm := SpectrumBins[BinIdx].Im;
+      Power := (DenomRe * DenomRe) + (DenomIm * DenomIm);
+      if Power < Epsilon then
+        Continue;
 
-      for BinIdx := 0 to FSpectrumSize - 1 do
-      begin
-        DenomRe := SpectrumBins[BinIdx].Re;
-        if (BinIdx = 0) or (BinIdx = FSpectrumSize - 1) then
-          DenomIm := 0.0
-        else
-          DenomIm := SpectrumBins[BinIdx].Im;
-        Power := (DenomRe * DenomRe) + (DenomIm * DenomIm);
-        if Power < Epsilon then
-          Continue;
+      NumRe := DerivativeBins[BinIdx].Re;
+      if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+        NumIm := 0.0
+      else
+        NumIm := DerivativeBins[BinIdx].Im;
+      FreqCorrection := -(FftLength / (2.0 * Pi)) *
+        ((-NumRe * DenomIm + NumIm * DenomRe) / Power);
+      CorrectedBin := Floor(BinIdx + FreqCorrection + 0.5);
+      if (CorrectedBin < 0) or (CorrectedBin >= SpectrumSize) then
+        Continue;
 
-        NumRe := DerivativeBins[BinIdx].Re;
-        if (BinIdx = 0) or (BinIdx = FSpectrumSize - 1) then
-          NumIm := 0.0
-        else
-          NumIm := DerivativeBins[BinIdx].Im;
-        FreqCorrection := -(FFftLength / (2.0 * Pi)) *
-          ((-NumRe * DenomIm + NumIm * DenomRe) / Power);
-        CorrectedBin := Floor(BinIdx + FreqCorrection + 0.5);
-        if (CorrectedBin < 0) or (CorrectedBin >= FSpectrumSize) then
-          Continue;
+      NumRe := OutBuf[BinIdx].Re;
+      if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+        NumIm := 0.0
+      else
+        NumIm := OutBuf[BinIdx].Im;
+      TimeCorrection := (NumRe * DenomRe + NumIm * DenomIm) / Power;
+      CorrectedFrame := Floor(0.5 + FrameIdx + (TimeCorrection / HopSize));
+      if (CorrectedFrame < 0) or (CorrectedFrame >= FrameCount) then
+        Continue;
 
-        NumRe := OutBuf[BinIdx].Re;
-        if (BinIdx = 0) or (BinIdx = FSpectrumSize - 1) then
-          NumIm := 0.0
-        else
-          NumIm := OutBuf[BinIdx].Im;
-        TimeCorrection := (NumRe * DenomRe + NumIm * DenomIm) / Power;
-        CorrectedFrame := Floor(0.5 + FrameIdx + (TimeCorrection / FHopSize));
-        if (CorrectedFrame < 0) or (CorrectedFrame >= FFrameCount) then
-          Continue;
-
-        ReassignedDest := FReassignedMagnitudeData +
-          Int64(CorrectedFrame) * FSpectrumSize;
-        ReassignedDest[CorrectedBin] := ReassignedDest[CorrectedBin] + Power;
-      end;
+      Entry^.Frame := CorrectedFrame;
+      Entry^.Bin := CorrectedBin;
+      Entry^.Power := Power;
+      Inc(Entry);
     end;
-  finally
-    Reader.Free;
-    if Plan <> nil then
-      fftwf_destroy_plan(Plan);
-    if OutMem <> nil then
-      FftwfRelease(OutMem);
-    if InMem <> nil then
-      FftwfRelease(InMem);
+  end;
+  EntryCount := Entry - Entries;
+end;
+
+procedure TReassignSlot.Scatter;
+var
+  SlotIdx: Integer;
+  Entry: PReassignEntry;
+  Last: PReassignEntry;
+  Cell: PSingle;
+begin
+  for SlotIdx := 0 to High(Slots) do
+  begin
+    Entry := Slots[SlotIdx].Entries;
+    Last := Entry + Slots[SlotIdx].EntryCount;
+    while Entry < Last do
+    begin
+      if (Entry^.Bin >= FirstBin) and (Entry^.Bin < EndBin) then
+      begin
+        Cell := Pass^.Dest + Int64(Entry^.Frame) * Pass^.SpectrumSize + Entry^.Bin;
+        Cell^ := Cell^ + Entry^.Power;
+      end;
+      Inc(Entry);
+    end;
+  end;
+end;
+
+{ The accumulated energy becomes the magnitude. }
+procedure TReassignSlot.Finalize;
+var
+  FrameIdx: Integer;
+  BinIdx: Integer;
+  SpectrumSize: Integer;
+  WindowSize: Integer;
+  MagnitudePtr: PSingle;
+  Power: Single;
+begin
+  SpectrumSize := Pass^.SpectrumSize;
+  WindowSize := Pass^.WindowSize;
+  for FrameIdx := FirstFrame to EndFrame - 1 do
+  begin
+    MagnitudePtr := Pass^.Dest + Int64(FrameIdx) * SpectrumSize;
+    for BinIdx := 0 to SpectrumSize - 1 do
+    begin
+      Power := MagnitudePtr[BinIdx];
+      if Power <= 0.0 then
+      begin
+        MagnitudePtr[BinIdx] := 0.0;
+        Continue;
+      end;
+      if (BinIdx = 0) or (BinIdx = SpectrumSize - 1) then
+        MagnitudePtr[BinIdx] := Sqrt(Power) / WindowSize
+      else
+        MagnitudePtr[BinIdx] := Sqrt(Power) * 2.0 / WindowSize;
+    end;
+  end;
+end;
+
+procedure TReassignSlot.Run;
+begin
+  try
+    case Phase of
+      rpClear: Clear;
+      rpCompute: Compute;
+      rpScatter: Scatter;
+      rpFinalize: Finalize;
+    end;
+  except
+    on E: Exception do
+      ErrorMsg := E.Message;
+  end;
+end;
+
+constructor TReassignThread.Create(ASlot: TReassignSlot);
+begin
+  FSlot := ASlot;
+  FGo := RTLEventCreate;
+  FDone := RTLEventCreate;
+  inherited Create(False);
+end;
+
+destructor TReassignThread.Destroy;
+begin
+  FQuit := True;
+  if FGo <> nil then
+    RTLEventSetEvent(FGo);
+  inherited Destroy;  { waits for Execute }
+  if FGo <> nil then
+    RTLEventDestroy(FGo);
+  if FDone <> nil then
+    RTLEventDestroy(FDone);
+end;
+
+procedure TReassignThread.Execute;
+begin
+  { NaN and Inf in the samples behave as they do in the calling thread. }
+  SetExceptionMask(FSlot.Pass^.ExceptionMask);
+  repeat
+    RTLEventWaitFor(FGo);
+    if FQuit then
+      Break;
+    FSlot.Run;
+    RTLEventSetEvent(FDone);
+  until False;
+end;
+
+procedure TReassignThread.Go;
+begin
+  RTLEventSetEvent(FGo);
+end;
+
+procedure TReassignThread.WaitDone;
+begin
+  RTLEventWaitFor(FDone);
+end;
+
+procedure ComputeReassignedTable(ASource: TSampleSource; const AWindow, ATimeWindow,
+  ADerivativeWindow: array of Single; AHopSize, AFftLength, AFrameCount: Integer; ADest: PSingle;
+  AThreads: Integer; ABlockBytes: Int64);
+var
+  Pass: TReassignPass;
+  Slots: array of TReassignSlot;
+  Threads: array of TReassignThread;  { [0] stays nil: slot 0 runs in the calling thread }
+  Block: PReassignEntry;
+  BlockFrames: Integer;
+  BlockStart: Integer;
+  Count: Integer;
+  NumThreads: Integer;
+  I: Integer;
+
+  { Frames [AStart, AStart + ACount) between the slots, in order. }
+  procedure ShareFrames(AStart, ACount: Integer);
+  var
+    SlotIdx: Integer;
+  begin
+    for SlotIdx := 0 to NumThreads - 1 do
+    begin
+      Slots[SlotIdx].FirstFrame := AStart + Int64(ACount) * SlotIdx div NumThreads;
+      Slots[SlotIdx].EndFrame := AStart + Int64(ACount) * (SlotIdx + 1) div NumThreads;
+    end;
   end;
 
-  FinalizeReassignedMagnitudes;
+  procedure RunPhase(APhase: TReassignPhase);
+  var
+    SlotIdx: Integer;
+  begin
+    for SlotIdx := 0 to NumThreads - 1 do
+      Slots[SlotIdx].Phase := APhase;
+    for SlotIdx := 1 to NumThreads - 1 do
+      Threads[SlotIdx].Go;
+    Slots[0].Run;
+    for SlotIdx := 1 to NumThreads - 1 do
+      Threads[SlotIdx].WaitDone;
+    for SlotIdx := 0 to NumThreads - 1 do
+      if Slots[SlotIdx].ErrorMsg <> '' then
+        raise Exception.Create('FFTW analysis (reassignment): ' + Slots[SlotIdx].ErrorMsg);
+  end;
+
+begin
+  if AFrameCount <= 0 then
+    Exit;
+  Pass.Source := ASource;
+  Pass.Window := @AWindow[0];
+  Pass.TimeWindow := @ATimeWindow[0];
+  Pass.DerivativeWindow := @ADerivativeWindow[0];
+  Pass.WindowSize := Length(AWindow);
+  Pass.HopSize := AHopSize;
+  Pass.FftLength := AFftLength;
+  Pass.SpectrumSize := (AFftLength div 2) + 1;
+  Pass.FrameCount := AFrameCount;
+  Pass.Dest := ADest;
+  Pass.ExceptionMask := GetExceptionMask;
+
+  NumThreads := AThreads;
+  if NumThreads <= 0 then
+    NumThreads := Min(Min(TThread.ProcessorCount, 32), AFrameCount div REASSIGN_MIN_THREAD_FRAMES);
+  NumThreads := Max(Min(NumThreads, AFrameCount), 1);
+  BlockFrames := Max(Min(ABlockBytes div (Int64(Pass.SpectrumSize) * SizeOf(TReassignEntry)),
+    AFrameCount), 1);
+
+  Block := nil;
+  SetLength(Slots, NumThreads);
+  SetLength(Threads, NumThreads);
+  try
+    Block := GetMem(Int64(BlockFrames) * Pass.SpectrumSize * SizeOf(TReassignEntry));
+    { Plans are created and destroyed in the calling thread: FFTW planning is not thread-safe. }
+    for I := 0 to NumThreads - 1 do
+    begin
+      Slots[I] := TReassignSlot.Create;
+      Slots[I].Pass := @Pass;
+      Slots[I].InBuf := PSingle(FftwfAlloc(AFftLength * SizeOf(Single)));
+      Slots[I].OutBuf := PFftwfComplex(FftwfAlloc(Pass.SpectrumSize * SizeOf(TFftwfComplex)));
+      Slots[I].Plan := fftwf_plan_dft_r2c_1d(AFftLength, Slots[I].InBuf, Slots[I].OutBuf,
+        FFTWF_ESTIMATE);
+      if Slots[I].Plan = nil then
+        raise Exception.Create('FFTW analysis: failed to create r2c plan (reassignment)');
+      FillChar(Slots[I].InBuf^, AFftLength * SizeOf(Single), 0);
+      SetLength(Slots[I].SpectrumBins, Pass.SpectrumSize);
+      SetLength(Slots[I].DerivativeBins, Pass.SpectrumSize);
+      Slots[I].Reader := TSampleBlockReader.Create(ASource);
+      Slots[I].FirstBin := Int64(Pass.SpectrumSize) * I div NumThreads;
+      Slots[I].EndBin := Int64(Pass.SpectrumSize) * (I + 1) div NumThreads;
+    end;
+    for I := 0 to NumThreads - 1 do
+      Slots[I].Slots := Slots;
+    for I := 1 to NumThreads - 1 do
+      Threads[I] := TReassignThread.Create(Slots[I]);
+
+    ShareFrames(0, AFrameCount);
+    RunPhase(rpClear);
+    BlockStart := 0;
+    while BlockStart < AFrameCount do
+    begin
+      Count := Min(BlockFrames, AFrameCount - BlockStart);
+      ShareFrames(BlockStart, Count);
+      for I := 0 to NumThreads - 1 do
+        Slots[I].Entries := Block +
+          Int64(Slots[I].FirstFrame - BlockStart) * Pass.SpectrumSize;
+      RunPhase(rpCompute);
+      RunPhase(rpScatter);
+      Inc(BlockStart, Count);
+    end;
+    ShareFrames(0, AFrameCount);
+    RunPhase(rpFinalize);
+  finally
+    for I := 0 to High(Threads) do
+      Threads[I].Free;
+    for I := 0 to High(Slots) do
+      Slots[I].Free;
+    if Block <> nil then
+      FreeMem(Block);
+  end;
+end;
+
+{ The table of the whole file. The plain magnitudes are not kept (SSC-D2). }
+procedure TFftwAnalysis.ComputeReassigned;
+var
+  TimeWindow: array of Single;
+  DerivativeWindow: array of Single;
+begin
+  FReassignedMagnitudeData := GetMem(Int64(FFrameCount) * FSpectrumSize * SizeOf(Single));
+  SetLength(TimeWindow, FWindowSize);
+  SetLength(DerivativeWindow, FWindowSize);
+  BuildReassignmentWindows(FConfig.WindowFunc, FWindowSize, FWindowLut, TimeWindow,
+    DerivativeWindow);
+  ComputeReassignedTable(FSource, FWindowLut, TimeWindow, DerivativeWindow, FHopSize, FFftLength,
+    FFrameCount, FReassignedMagnitudeData);
 end;
 
 constructor TFftwAnalysis.Create(const AConfig: TSpectrumAnalysisConfig;
