@@ -4,7 +4,7 @@
   Suites:
     ledger      validate showspectrum-cli-progress.json shape + acyclic dependsOn DAG,
                 print the next actionable step (resume protocol, plan §1.1).
-    unit        build + run the Free Pascal CLI numeric unit tests (cli/tests).
+    unit        check the build flags of both fpc-x64.cfg, build + run the Free Pascal unit tests (tests).
     golden      fixture × parameter outputs vs committed cli/tests/golden within tolerance.
     structural  structural checks vs ffmpeg/Audacity references (non-blocking: its failures
                 do not change the exit code). NOT empty — see Invoke-StructuralSuite.
@@ -167,12 +167,36 @@ function Invoke-LedgerSuite {
     return (New-SuiteResult 'ledger' $status ($total - $fail.Count) $total $fail $nextObj)
 }
 
+# --- build flags (SWS-D3) ----------------------------------------------------
+# A lost -O2 shows up only as time, a lost -B as a mixed binary: FPC does not recompile a ready .ppu
+# when -O or -d changes (F-0060, QA-I64). Returns the list of problems, empty when all is well.
+function Test-BuildFlags {
+    $problems = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in 'scripts/fpc-x64.cfg', 'cli/fpc-x64.cfg') {
+        $flags = @(Get-Content -LiteralPath (Join-Path $RepoRoot $rel) | ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -cmatch '^-(O|B$)' })
+        $levels = @($flags | Where-Object { $_ -cmatch '^-O' })
+        if (($levels -join ' ') -cne '-O2') { $problems.Add("$($rel): expected exactly one optimization flag, -O2, got '$($levels -join ' ')'") }
+        if ($flags -cnotcontains '-B') { $problems.Add("$($rel): -B is missing") }
+    }
+    foreach ($bat in Get-ChildItem -Path (Join-Path $RepoRoot 'scripts/*.bat'), (Join-Path $RepoRoot 'cli/*.bat')) {
+        foreach ($line in Get-Content -LiteralPath $bat.FullName) {
+            if ($line -cmatch '@fpc-x64\.cfg.*\s-(O|B-)') { $problems.Add("$($bat.Name): overrides the flags of fpc-x64.cfg") }
+        }
+    }
+    return ,$problems
+}
+
 # --- unit suite -------------------------------------------------------------
 function Invoke-UnitSuite {
     Write-Head 'suite: unit'
     $fail = New-Object System.Collections.Generic.List[string]
     $total = 0
     $exe = Join-Path $BuildDir 'SpectrumCoreCliTests.exe'
+
+    $total++
+    $flagProblems = Test-BuildFlags
+    if ($flagProblems.Count -gt 0) { $fail.Add("build flags: $($flagProblems -join '; ')") }
 
     $total++
     if (-not (Test-Path -LiteralPath $FpcExe)) {

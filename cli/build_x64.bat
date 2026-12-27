@@ -72,7 +72,7 @@ if "%~1"=="clean" (
 
 rem Units built WITH the define get their own cache — see scripts\build_bin_mapping_tests_x64.bat
 rem for the measurement (F-0060, 2026-09-06): a default-mode kernel build leaves define-less units
-rem in the shared dcu, FPC does not rebuild on a changed -d, and the CLI then refuses the lazy
+rem in the shared dcu, FPC without -B does not rebuild on a changed -d, and the CLI then refuses the lazy
 rem --data phase/uphase modes with exit 4.
 if not exist ..\build\win64\native\dcu mkdir ..\build\win64\native\dcu
 
