@@ -328,6 +328,119 @@ function Assert-WorkerResponse($resp, [string]$ctx, [string[]]$keys, $failList) 
     }
 }
 
+# ADC1.1 (F-0180..F-0183, QA-I132): one worker process per batch — a line, then a ping after it. A worker
+# that dies takes only its own batch down: writing into its stdin throws, and the shared process of the
+# other blocks must not see that. Returns the exit code and the reply lines.
+function Invoke-WorkerBatch([string]$exe, [string[]]$lines) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = $ScriptDir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $reader = $p.StandardOutput.ReadToEndAsync()
+        try {
+            foreach ($line in $lines) { $p.StandardInput.Write($line + "`n" + '{"cmd":"ping"}' + "`n") }
+            $p.StandardInput.Write('{"cmd":"quit"}' + "`n")
+            $p.StandardInput.Close()
+        } catch [System.IO.IOException] { }   # the worker is gone: the missing replies say so
+        $exited = $p.WaitForExit(60000)
+        if (-not $exited) { $p.Kill(); $p.WaitForExit() }
+        $replies = @($reader.Result -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+        return [pscustomobject]@{ code = $(if ($exited) { $p.ExitCode } else { 'timeout' }); replies = $replies }
+    } finally { $p.Dispose() }
+}
+
+# Every line of the batch must have a JSON reply with the expected verdict and a ping after it.
+# $cases: name, line, ok; optional outputs (count) and sameAs (index of the case with the same output).
+function Test-WorkerBatch([string]$exe, [string]$block, $cases, $failList) {
+    $r = Invoke-WorkerBatch $exe @($cases | ForEach-Object { $_.line })
+    $parsed = @{}
+    $bad = 0
+    for ($i = 0; $i -lt $cases.Count; $i++) {
+        $c = $cases[$i]; $why = $null; $o = $null; $ping = $null
+        if ($r.replies.Count -gt 2 * $i) { try { $o = $r.replies[2 * $i] | ConvertFrom-Json } catch { $why = 'the reply is not JSON' } }
+        if ($r.replies.Count -gt 2 * $i + 1) { try { $ping = $r.replies[2 * $i + 1] | ConvertFrom-Json } catch {} }
+        if ($null -eq $why) {
+            if ($null -eq $o) { $why = "no reply (worker exit $($r.code))" }
+            elseif ($o.ok -ne $c.ok) { $why = "ok is $($o.ok), expected $($c.ok)" }
+            elseif ((-not $c.ok) -and ([string]$o.error -eq '')) { $why = 'refused without a reason' }
+            elseif ($c.ContainsKey('outputs') -and (@($o.output).Count -ne $c.outputs)) { $why = "$(@($o.output).Count) outputs, expected $($c.outputs)" }
+            elseif ($c.ContainsKey('sameAs') -and ((@($o.output) -join ' ') -cne (@($parsed[$c.sameAs].output) -join ' '))) { $why = "output [$(@($o.output) -join ' ')], expected [$(@($parsed[$c.sameAs].output) -join ' ')]" }
+            elseif (($null -eq $ping) -or ($ping.cmd -ne 'ping')) { $why = "no ping after it (worker exit $($r.code))" }
+        }
+        $parsed[$i] = $o
+        if ($null -ne $why) { $bad++; $failList.Add("$block $($c.name): $why") }
+    }
+    if ($r.code -ne 0) { $bad++; $failList.Add("$($block): worker exit $($r.code)") }
+    return $bad
+}
+
+# Returns how many checks ran: one per line and one per worker exit.
+function Invoke-WorkerSurvivalBlocks([string]$exe, $blocks, $failList) {
+    $checks = 0
+    $aux = { param($op, $values, $extra) $o = [ordered]@{ cmd = 'aux-transform'; operation = $op; input = @($values) }; foreach ($k in $extra.Keys) { $o[$k] = $extra[$k] }; ConvertTo-Json $o -Compress }
+    $wave = { param($n) @(for ($i = 0; $i -lt $n; $i++) { [math]::Round([math]::Sin($i * 0.7 + 1) * 3, 6) }) }
+
+    # A1 (F-0180): every operation on lengths around the fast paths; MDCT forward takes even inputs only.
+    $bad = 0; $ran = 0
+    foreach ($op in 'mdct-forward', 'mdct-inverse', 'mdct-inverse-full', 'dct-forward', 'dct-inverse', 'dst-forward', 'dst-inverse') {
+        $cases = @(foreach ($n in 7, 8, 9, 15, 16, 17, 64) {
+            if (($op -eq 'mdct-forward') -and ($n % 2 -ne 0)) { continue }
+            $out = switch ($op) { 'mdct-forward' { $n / 2 } 'mdct-inverse-full' { 2 * $n } default { $n } }
+            @{ name = "$op of $n"; line = (& $aux $op (& $wave $n) @{}); ok = $true; outputs = $out }
+        })
+        $ran += $cases.Count
+        $checks += $cases.Count + 1
+        $bad += Test-WorkerBatch $exe 'A1' $cases $failList
+    }
+    if ($bad -eq 0) { Write-Host "  A1: $ran aux-transform requests answered, the worker alive after each" }
+    Complete-Block $blocks 'A1'
+
+    # A2 (F-0181, F-0182): logicalLength against the input, the output buffer against its index.
+    $four = 1, 2, 3, 4
+    $bad = Test-WorkerBatch $exe 'A2' @(
+        @{ name = 'logicalLength 5 of 4'; line = (& $aux 'dct-forward' $four @{ logicalLength = 5 }); ok = $false }
+        @{ name = 'logicalLength 1000000 of 4'; line = (& $aux 'dct-forward' $four @{ logicalLength = 1000000 }); ok = $false }
+        @{ name = 'mdct-forward, 6 samples of 4'; line = (& $aux 'mdct-forward' $four @{ logicalLength = 3 }); ok = $false }
+        @{ name = 'strided input too short'; line = (& $aux 'dct-forward' $four @{ logicalLength = 3; inputStrideBytes = 8 }); ok = $false }
+        @{ name = 'the first 2 values alone'; line = (& $aux 'dct-forward' @(1, 2) @{}); ok = $true; outputs = 2 }
+        @{ name = 'logicalLength 2 of 4'; line = (& $aux 'dct-forward' $four @{ logicalLength = 2 }); ok = $true; outputs = 2; sameAs = 4 }
+    ) $failList
+    $bad += Test-WorkerBatch $exe 'A2' @(@{ name = 'output buffer over 32 bits'; line = (& $aux 'dct-forward' (@(1) * 65537) @{ outputStrideBytes = 262144 }); ok = $false }) $failList
+    $checks += 7 + 2
+    if ($bad -eq 0) { Write-Host '  A2: requests that do not fit their input or index are refused, a shorter one takes the first values' }
+    Complete-Block $blocks 'A2'
+
+    # J1 (F-0183): nesting is refused before the recursive parser; brackets inside strings do not count.
+    $deep = 200000
+    $bad = 0
+    foreach ($case in @(
+        @{ name = 'open brackets'; line = ('[' * $deep); ok = $false }
+        @{ name = 'open objects'; line = ('{"a":' * $deep); ok = $false }
+        @{ name = 'a nested ignored field'; line = ('{"cmd":"ping","x":' + ('[' * $deep) + (']' * $deep) + '}'); ok = $false }
+        @{ name = 'nesting behind an escaped quote'; line = ('{"cmd":"ping","s":"a\"","x":' + ('[' * $deep) + (']' * $deep) + '}'); ok = $false }
+        @{ name = 'brackets in a string'; line = ('{"cmd":"ping","s":"\"' + ('[{' * 1000) + '"}'); ok = $true }
+        @{ name = 'shallow nesting'; line = '{"cmd":"ping","x":[[1],{"y":[2]}]}'; ok = $true }
+    )) { $bad += Test-WorkerBatch $exe 'J1' @($case) $failList; $checks += 2 }
+    if ($bad -eq 0) { Write-Host "  J1: $deep levels of JSON are refused, brackets in strings are not counted" }
+    Complete-Block $blocks 'J1'
+
+    # L1 (F-0180, ADC-D4): one C runtime in the exe. Two of them mean two heaps, and that may not crash at once.
+    $image = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
+    if ($image.IndexOf('api-ms-win-crt-heap', [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        $failList.Add('L1: no UCRT heap import in the worker — the check does not see its imports')
+    } elseif ($image.IndexOf('msvcrt.dll', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        $failList.Add('L1: the worker imports msvcrt.dll next to the UCRT — two C runtimes, two heaps')
+    } else {
+        Write-Host '  L1: one C runtime in the worker (UCRT)'
+    }
+    Complete-Block $blocks 'L1'
+    return ($checks + 1)
+}
+
 function Invoke-ContractSuite {
     Write-Head 'suite: contract'
     $fail = New-Object System.Collections.Generic.List[string]
@@ -337,8 +450,9 @@ function Invoke-ContractSuite {
     # Each block calls Complete-Block once it reaches a verdict; a block that silently stops
     # running (dead reader, commented out, skipped by an early continue) shows up as a
     # declared-but-never-executed failure instead of vanishing into a green "0 of 0".
-    $blocks = New-BlockLedger @('S1.3', 'W2a', 'W2b', 'W3', 'W1', 'B1.2', 'B2.2', 'B3.2', 'B4', 'Z2')
+    $blocks = New-BlockLedger @('S1.3', 'W2a', 'W2b', 'W3', 'W1', 'B1.2', 'B2.2', 'B3.2', 'B4', 'Z2', 'A1', 'A2', 'J1', 'L1')
     $exe = Join-Path $BuildDir 'SpectrumCoreFftwWorkerProbe.exe'
+    $workerBuilt = $false
     $fixture = Join-Path $RepoRoot 'tests/fixtures/sine440_1s_mono_44k.wav'
 
     $total++
@@ -366,6 +480,7 @@ function Invoke-ContractSuite {
         if ($bc -ne 0) {
             $fail.Add("worker build failed (exit $bc)")
         } else {
+            $workerBuilt = $true
             try {
                 & (Join-Path $ScriptDir 'bundle-worker.ps1')
             } catch {
@@ -744,6 +859,11 @@ function Invoke-ContractSuite {
         }
     } elseif ($fail.Count -eq 0) {
         $fail.Add("worker exe not found after build: $exe")
+    }
+
+    # These have worker processes of their own and run whatever the blocks above said.
+    if ($workerBuilt -and (Test-Path -LiteralPath $exe)) {
+        $total += Invoke-WorkerSurvivalBlocks $exe $blocks $fail
     }
 
     # CT-D10: the declared blocks must match the executed ones, or the suite is not green —

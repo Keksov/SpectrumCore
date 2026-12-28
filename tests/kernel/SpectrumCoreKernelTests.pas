@@ -478,6 +478,105 @@ begin
   end;
 end;
 
+{ ADC1.1 (F-0180): from 8 values on, avtx takes a fast DST path whose scratch buffer comes from
+  calloc. With two C runtimes in one exe that buffer was freed by the other heap, and the process
+  died; 4 values, the only length tested before, never reached it. }
+procedure TestDstLengths;
+const
+  LENGTHS: array[0..6] of Integer = (7, 8, 9, 15, 16, 17, 64);
+  Epsilon = 1.0e-4;
+var
+  Kernel: TTransformKernel;
+  Input: array of Single;
+  Output: TAvtxFloatBuffer;
+  L, Index: Integer;
+begin
+  Kernel := TTransformKernel.Create(TStaticFftwBackend.Create, TAvtxAuxBackend.Create);
+  try
+    for L := 0 to High(LENGTHS) do
+    begin
+      SetLength(Input, LENGTHS[L]);
+      for Index := 0 to High(Input) do
+        Input[Index] := Sin(Index * 0.7 + 1.0) * 3.0;
+      Output := ExecuteDstForward(Kernel, Input);
+      AssertEqualsInt(LENGTHS[L], Length(Output), 'DST forward output length.');
+      for Index := 0 to High(Input) do
+        AssertNear(CalcDstForwardExpected(Input, Index), Output[Index], Epsilon,
+          Format('DST forward of %d values, output[%d].', [LENGTHS[L], Index]));
+      Output := ExecuteDstInverse(Kernel, Input);
+      AssertEqualsInt(LENGTHS[L], Length(Output), 'DST inverse output length.');
+      for Index := 0 to High(Input) do
+        AssertNear(CalcDstInverseExpected(Input, Index), Output[Index], Epsilon,
+          Format('DST inverse of %d values, output[%d].', [LENGTHS[L], Index]));
+    end;
+  finally
+    Kernel.Free;
+  end;
+end;
+
+{ ADC1.1 (F-0181, F-0182): a request is measured against its input before anything runs. }
+procedure TestAuxTransformRequestLimits;
+const
+  Epsilon = 1.0e-4;
+  FOUR: array[0..3] of Single = (1.0, 2.0, 3.0, 4.0);
+  TWO: array[0..1] of Single = (1.0, 2.0);
+var
+  Kernel: TTransformKernel;
+  Request: TAuxTransformRequest;
+  ResultData: TAuxTransformResult;
+  Long: array of Single;
+  Index: Integer;
+
+  procedure MustRefuse(const AName: string);
+  var
+    Refused: Boolean;
+  begin
+    Refused := False;
+    try
+      ExecuteAuxTransformRequest(Kernel, Request, ResultData);
+    except
+      on E: Exception do
+        Refused := True;
+    end;
+    AssertTrue(Refused, AName + ' must be refused.');
+  end;
+
+begin
+  Kernel := TTransformKernel.Create(TStaticFftwBackend.Create, TAvtxAuxBackend.Create);
+  try
+    Request := DefaultAuxTransformRequest(koDctForward, FOUR);
+    Request.LogicalLength := 5;
+    MustRefuse('DCT of 5 values over an input of 4');
+    Request.LogicalLength := High(Integer);
+    MustRefuse('DCT of 2147483647 values over an input of 4');
+    Request.LogicalLength := 3;
+    Request.InputStrideBytes := 2 * SizeOf(Single);
+    MustRefuse('DCT of 3 values with a stride of 2 over an input of 4');
+    Request := DefaultAuxTransformRequest(koMdctForward, FOUR);
+    Request.LogicalLength := 3;
+    MustRefuse('MDCT of 3 coefficients (6 samples) over an input of 4');
+
+    { fewer than the input holds: the transform of the first values, not the head of a longer one }
+    Request := DefaultAuxTransformRequest(koDctForward, FOUR);
+    Request.LogicalLength := 2;
+    ExecuteAuxTransformRequest(Kernel, Request, ResultData);
+    AssertEqualsInt(2, ResultData.LogicalOutputLength, 'DCT of the first 2 values, output length.');
+    for Index := 0 to 1 do
+      AssertNear(CalcDctForwardExpected(TWO, Index), ResultData.Output[Index], Epsilon,
+        Format('DCT of the first 2 values, output[%d].', [Index]));
+
+    { 65536 * 65536 + 1 values of storage are 1 in 32 bits }
+    SetLength(Long, 65537);
+    for Index := 0 to High(Long) do
+      Long[Index] := Sin(Index);
+    Request := DefaultAuxTransformRequest(koDctForward, Long);
+    Request.OutputStrideBytes := 65536 * SizeOf(Single);
+    MustRefuse('An output buffer longer than its index');
+  finally
+    Kernel.Free;
+  end;
+end;
+
 begin
   try
     TestFftwIsPrimaryForSpectralQueries;
@@ -490,6 +589,10 @@ begin
       TestAuxTransformRequestStrideAndFlags;
     if AVTX_BRIDGE_AVAILABLE then
       TestAvtxRealBridgeSmoke;
+    if AVTX_BRIDGE_AVAILABLE then
+      TestAuxTransformRequestLimits;
+    if AVTX_BRIDGE_AVAILABLE then
+      TestDstLengths;
     Writeln('SpectrumCore library kernel tests: OK');
   except
     on E: Exception do

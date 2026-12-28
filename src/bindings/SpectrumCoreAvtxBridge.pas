@@ -232,8 +232,7 @@ function AvtxBridgeExecuteStrided(AKind: TAvtxTransformKind; AFlags: TAvtxBridge
   AOutputStrideBytes: PtrInt; out AOutput: TAvtxFloatBuffer): TAvtxBridgeStatus;
 var
   OutputLogicalLength: Integer;
-  OutputStrideElems: Integer;
-  OutputStorageLength: Integer;
+  OutputStorageLength: Int64;
 begin
   SetLength(AOutput, 0);
   if (AInput = nil) or (ALogicalLength <= 0) then
@@ -248,8 +247,11 @@ begin
   if OutputLogicalLength <= 0 then
     Exit(AVTX_BRIDGE_STATUS_INVALID_ARGUMENT);
 
-  OutputStrideElems := AOutputStrideBytes div SizeOf(Single);
-  OutputStorageLength := ((OutputLogicalLength - 1) * OutputStrideElems) + 1;
+  { F-0182: counted in 64 bits — in 32 a long output with a wide stride wrapped to a tiny buffer, and
+    the bridge wrote past it. A buffer its Integer index cannot reach is refused. }
+  OutputStorageLength := (Int64(OutputLogicalLength) - 1) * (AOutputStrideBytes div SizeOf(Single)) + 1;
+  if OutputStorageLength > High(Integer) then
+    Exit(AVTX_BRIDGE_STATUS_INVALID_ARGUMENT);
   SetLength(AOutput, OutputStorageLength);
   Result := avtx_bridge_execute_f32(Ord(AKind), AFlags, AInput,
     AInputStrideBytes, ALogicalLength, @AOutput[0], AOutputStrideBytes);

@@ -7,6 +7,8 @@ Purpose: validate the `standalone GPL CLI worker` shape against an FFTW-backed s
 - One JSON object per line on `stdin`
 - One JSON object per line on `stdout`
 - Long-lived process
+- Every line gets one reply. A command that cannot be carried out answers `ok:false` with `error`, and the process goes on to the next one
+- JSON nested deeper than 64 levels is refused before it is parsed
 
 ## Commands
 
@@ -212,7 +214,7 @@ Additional request fields:
 
 - `operation`: `mdct-forward`, `mdct-inverse`, `mdct-inverse-full`, `dct-forward`, `dct-inverse`, `dst-forward`, `dst-inverse`
 - `input`: dense float array
-- optional `logicalLength`, `inputStrideBytes`, `outputStrideBytes`
+- optional `logicalLength`, `inputStrideBytes`, `outputStrideBytes`. `logicalLength` counts the values to transform (coefficients for `mdct-forward`, which reads two samples per coefficient). Fewer than `input` holds: the first ones are transformed. More than it holds at the given stride, or an output buffer whose length does not fit a 32-bit index: `ok:false`
 - optional flags via `flags:["unaligned","full-output"]` or booleans `unaligned`, `fullOutput`
 
 ### `mdct-edit-preview`

@@ -1935,6 +1935,49 @@ begin
   ADone := True;
 end;
 
+const
+  { F-0183: the JSON parser recurses into every level, and on this stack it dies between 20000 and
+    50000 of them (measured 2026-12-28) — with the process, not with an exception. No command nests
+    deeper than two levels. }
+  MAX_JSON_DEPTH = 64;
+
+{ Refuses a line nested deeper than MAX_JSON_DEPTH before the parser sees it. Brackets inside strings
+  do not count; fpjson takes strings in either kind of quotes. }
+procedure CheckJsonDepth(const ALine: string);
+var
+  Index: Integer;
+  Depth: Integer;
+  Quote: Char;
+begin
+  Depth := 0;
+  Quote := #0;
+  Index := 1;
+  while Index <= Length(ALine) do
+  begin
+    if Quote <> #0 then
+    begin
+      if ALine[Index] = '\' then
+        Inc(Index)
+      else if ALine[Index] = Quote then
+        Quote := #0;
+    end
+    else
+      case ALine[Index] of
+        '"', '''':
+          Quote := ALine[Index];
+        '[', '{':
+          begin
+            Inc(Depth);
+            if Depth > MAX_JSON_DEPTH then
+              raise Exception.CreateFmt('JSON is nested deeper than %d levels', [MAX_JSON_DEPTH]);
+          end;
+        ']', '}':
+          Dec(Depth);
+      end;
+    Inc(Index);
+  end;
+end;
+
 procedure ProcessLine(const ALine: string; var ADone: Boolean);
 var
   Data: TJSONData;
@@ -1944,6 +1987,7 @@ begin
   Data := nil;
   Cmd := '';
   try
+    CheckJsonDepth(ALine);
     Data := GetJSON(ALine);
     if (Data = nil) or (Data.JSONType <> jtObject) then
       raise Exception.Create('expected JSON object command');

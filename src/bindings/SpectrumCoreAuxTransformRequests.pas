@@ -5,6 +5,7 @@ unit SpectrumCoreAuxTransformRequests;
 interface
 
 uses
+  SysUtils,
   SpectrumCoreBackendCaps,
   SpectrumCoreAvtxBridge,
   SpectrumCoreAuxTransforms,
@@ -108,12 +109,37 @@ begin
   end;
 end;
 
+{ How many input values the transform reads: a forward MDCT takes two per coefficient. }
+function InputValueCount(AOperation: TKernelOperation; ALogicalLength: Integer): Int64;
+begin
+  Result := ALogicalLength;
+  if AOperation = koMdctForward then
+    Result := Result * 2;
+end;
+
+{ F-0181: the transform reads the input by the logical length and the stride, so a length the input
+  does not hold is refused here, before anything runs. }
+procedure CheckInputHolds(const ARequest: TAuxTransformRequest; ALogicalLength: Integer);
+var
+  StrideBytes: PtrInt;
+  Needed: Int64;
+begin
+  StrideBytes := EffectiveStride(ARequest.InputStrideBytes);
+  Needed := (InputValueCount(ARequest.Operation, ALogicalLength) - 1) *
+    (StrideBytes div SizeOf(Single)) + 1;
+  if Needed > Length(ARequest.Input) then
+    raise Exception.CreateFmt(
+      'aux-transform input holds %d values, logicalLength %d with inputStrideBytes %d needs %d',
+      [Length(ARequest.Input), ALogicalLength, StrideBytes, Needed]);
+end;
+
+{ The compact helpers transform the whole input; a shorter logical length goes the general way. }
 function CanUseCompactHelpers(const ARequest: TAuxTransformRequest; ALogicalLength: Integer): Boolean;
 begin
   Result := (EffectiveStride(ARequest.InputStrideBytes) = SizeOf(Single)) and
     (EffectiveStride(ARequest.OutputStrideBytes) = SizeOf(Single)) and
     not (atrfUnaligned in ARequest.Flags) and
-    ((ARequest.LogicalLength = 0) or (ARequest.LogicalLength = ALogicalLength));
+    (InputValueCount(ARequest.Operation, ALogicalLength) = Length(ARequest.Input));
 end;
 
 function CompactExecute(AKernel: TTransformKernel; const ARequest: TAuxTransformRequest): TAvtxFloatBuffer;
@@ -172,6 +198,8 @@ begin
   AOutputStrideBytes := EffectiveStride(ARequest.OutputStrideBytes);
   AResult.OutputStrideBytes := AOutputStrideBytes;
   ALogicalLength := DeriveLogicalLength(ARequest);
+  if ALogicalLength > 0 then
+    CheckInputHolds(ARequest, ALogicalLength);
 
   if ALogicalLength <= 0 then
     SetLength(AResult.Output, 0)
