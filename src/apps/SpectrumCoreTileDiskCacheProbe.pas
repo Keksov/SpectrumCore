@@ -8,6 +8,7 @@ program SpectrumCoreTileDiskCacheProbe;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils,
   SpectrumCoreTileDiskCache;
 

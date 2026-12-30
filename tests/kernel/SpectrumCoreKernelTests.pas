@@ -3,6 +3,7 @@ program SpectrumCoreKernelTests;
 {$mode objfpc}{$H+}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils,
   Math,
   SpectrumCoreBackendCaps,

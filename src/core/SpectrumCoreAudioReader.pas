@@ -18,6 +18,7 @@ unit SpectrumCoreAudioReader;
 
   Runtime: libsndfile is loaded dynamically (sf_Load); the win64 DLL must sit beside
   the host exe (the worker / test build copies it). The WAV path needs no DLL.
+  On Linux and macOS the decoders are the system's (packages): see LibraryFile.
 
   Paths (F-0164): a path is a string in the program's own code page (UTF-8 in the worker, the
   system's in the one-shot CLI). On Windows libsndfile gets it as UTF-16 (sf_wchar_open), because
@@ -51,9 +52,58 @@ uses
   Math, ctypes, {$IFDEF MSWINDOWS}DynLibs,{$ENDIF} uos_libsndfile, uos_mpg123, uos_opusfile;
 
 const
+{$IFDEF UNIX}
+  NO_LIBRARY = 'audio: could not load %s (install its package: ./bootstrap.sh of the workspace names it)';
+{$ELSE}
+  NO_LIBRARY = 'audio: could not load %s (place it beside the exe)';
+{$ENDIF}
+
+{$IFDEF UNIX}
+{ Beside the program, then Homebrew (dyld does not look there by a bare name), then the system search. }
+function LibraryFile(const AName: string): string;
+{$IFDEF DARWIN}
+const
+  SYSTEM_DIRS: array[0..1] of string = ('/opt/homebrew/lib/', '/usr/local/lib/');
+var
+  Dir: string;
+{$ENDIF}
+begin
+  Result := ExtractFilePath(ParamStr(0)) + AName;
+  if FileExists(Result) then
+    Exit;
+{$IFDEF DARWIN}
+  for Dir in SYSTEM_DIRS do
+  begin
+    Result := Dir + AName;
+    if FileExists(Result) then
+      Exit;
+  end;
+{$ENDIF}
+  Result := AName;
+end;
+
+function SNDFILE_DLL: string;
+begin
+  Result := LibraryFile(libsf);
+end;
+
+function MPG123_DLL: string;
+begin
+  Result := LibraryFile(libmp);
+end;
+
+function OPUS_DLL: string;
+begin
+  Result := LibraryFile(libop);
+end;
+{$ENDIF}
+
+const
+{$IFDEF MSWINDOWS}
   SNDFILE_DLL = 'LibSndFile-64.dll';
   MPG123_DLL  = 'LibMpg123-64.dll';
   OPUS_DLL    = 'LibOpusFile-64.dll';
+{$ENDIF}
   OPUS_RATE   = 48000;  { libopusfile always decodes to 48 kHz }
 
 var
@@ -187,7 +237,7 @@ var
 begin
   Result := nil;
   if not EnsureSndfile then
-    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [SNDFILE_DLL]);
+    raise EAudioError.CreateFmt(NO_LIBRARY, [SNDFILE_DLL]);
 
   FillChar(Info, SizeOf(Info), 0);
   H := OpenSndfile(APath, Info);
@@ -253,7 +303,7 @@ var
 begin
   Result := nil;
   if not EnsureSndfile then
-    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [SNDFILE_DLL]);
+    raise EAudioError.CreateFmt(NO_LIBRARY, [SNDFILE_DLL]);
 
   FillChar(Info, SizeOf(Info), 0);
   H := OpenSndfile(APath, Info);
@@ -382,6 +432,30 @@ begin
   Result := True;
 end;
 
+{$IFDEF UNIX}
+{ The rate is a C long, 64 bits here. The binding (extracted by a script, not edited by hand) gives it 32, and
+  mpg123_getformat writes over the neighbour variable: "mpg123_format (float32) failed" on Linux. }
+type
+  TMpg123GetFormat = function(AHandle: Tmpg123_handle; var ARate: clong; var AChannels, AEncoding: cint): cint; cdecl;
+  TMpg123Format = function(AHandle: Tmpg123_handle; ARate: clong; AChannels, AEncodings: cint): cint; cdecl;
+
+function mpg123_getformat(AHandle: Tmpg123_handle; out ARate: Cardinal; out AChannels, AEncoding: Integer): Integer;
+var
+  Rate: clong;
+begin
+  Rate := 0;
+  AChannels := 0;
+  AEncoding := 0;
+  Result := TMpg123GetFormat(uos_mpg123.mpg123_getformat)(AHandle, Rate, AChannels, AEncoding);
+  ARate := Cardinal(Rate);
+end;
+
+function mpg123_format(AHandle: Tmpg123_handle; ARate: Cardinal; AChannels, AEncodings: Integer): Integer;
+begin
+  Result := TMpg123Format(uos_mpg123.mpg123_format)(AHandle, ARate, AChannels, AEncodings);
+end;
+{$ENDIF}
+
 { mp3 via libmpg123: decode the whole file to float32 at native rate, extract one channel. }
 function Mp3LoadChannel(const APath: string; AChannelIdx: Integer;
   out AInfo: TWavInfo; out ASampleCount: Int64): PSingle;
@@ -400,7 +474,7 @@ var
 begin
   Result := nil;
   if not EnsureMpg123 then
-    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [MPG123_DLL]);
+    raise EAudioError.CreateFmt(NO_LIBRARY, [MPG123_DLL]);
 
   Err := 0;
   MH := mpg123_new(nil, Err);
@@ -486,7 +560,7 @@ var
 begin
   Result := nil;
   if not EnsureOpus then
-    raise EAudioError.CreateFmt('audio: could not load %s (place it beside the exe)', [OPUS_DLL]);
+    raise EAudioError.CreateFmt(NO_LIBRARY, [OPUS_DLL]);
 
   Err := 0;
   { Its Windows build decodes the name as UTF-8 itself; in the worker APath already is (SST-D8). }

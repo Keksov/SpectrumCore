@@ -20,6 +20,7 @@ program SpectrumCoreAudioReaderTests;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, Classes, SpectrumCoreWavReader, SpectrumCoreAudioReader;
 
 var

@@ -28,6 +28,9 @@ program SpectrumCoreWavMapTests;
   4. Optional: argv[2] — a large WAV (a copy of the Forest render): every sample of every channel
      compared, mapped against WavLoadChannel.
 
+  Without a memory map (WAV_MAP_AVAILABLE is False: Linux, macOS) an analysis keeps a private copy of
+  the channel: there the values are checked the same, and what only a mapping has is skipped by name.
+
   Usage: SpectrumCoreWavMapTests <fixturesDir> [bigWav]
   Exit 0 = all passed; 1 = a failure; 2 = usage.
 }
@@ -36,6 +39,7 @@ program SpectrumCoreWavMapTests;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, Classes, Math,
   SpectrumCoreWavReader, SpectrumCoreWavMap, SpectrumCoreSampleSource,
   SpectrumCoreAnalysisConfig, SpectrumCoreFftwAnalysis, SpectrumCorePitchEac, SpectrumCoreFftw3f;
@@ -43,6 +47,7 @@ uses
 var
   Pass: Integer = 0;
   Fail: Integer = 0;
+  Skipped: Integer = 0;
   FixturesDir: string;
   TempDir: string;
 
@@ -58,6 +63,22 @@ begin
     Inc(Fail);
     WriteLn('  FAIL: ', AName);
   end;
+end;
+
+{ True when the check that follows makes sense here: it is about the mapping itself. }
+function HasMapping(const AName: string): Boolean;
+begin
+  Result := WAV_MAP_AVAILABLE;
+  if Result then
+    Exit;
+  Inc(Skipped);
+  WriteLn('  skip: ', AName, ' (no memory map on this system)');
+end;
+
+procedure OkMapping(const AName: string; ACond: Boolean);
+begin
+  if HasMapping(AName) then
+    Ok(AName, ACond);
 end;
 
 function SameBits(A, B: Single): Boolean; inline;
@@ -237,7 +258,7 @@ begin
   Ref := WavLoadChannel(APath, AChannel, Info, Count);
   try
     Map := WavMapAcquire(APath);
-    Ok(AName + ': maps', Map <> nil);
+    OkMapping(AName + ': maps', Map <> nil);
     if Map = nil then
       Exit;
     Src := TMappedSampleSource.Create(Map, AChannel);
@@ -442,6 +463,8 @@ var
   I, Diff: Integer;
 begin
   WriteLn('-- registry --');
+  if not HasMapping('the registry') then
+    Exit;
   S := Spec(1, 2, 16);
   D := Pcm16Payload(5000, 2, 10);
   P := TempDir + 'shared.wav';
@@ -539,7 +562,7 @@ begin
   Mapped := TFftwAnalysis.Create(Cfg(FixturesDir + AFixture, AMode, 2048, 512, AZeroPad, AChannel), '', True);
   try
     { SSC-D3: reassignment holds its samples as every other mode does }
-    Ok(Name + ': copy unmapped, mapped mapped', (not Copy.IsMapped) and Mapped.IsMapped);
+    Ok(Name + ': copy unmapped, mapped mapped', (not Copy.IsMapped) and (Mapped.IsMapped = WAV_MAP_AVAILABLE));
     Ok(Name + ': same frames', (Copy.FrameCount = Mapped.FrameCount) and (Copy.SampleCount = Mapped.SampleCount));
     Copy.EnsureRange(0, Copy.FrameCount);
     Mapped.EnsureRange(0, Mapped.FrameCount);
@@ -593,12 +616,12 @@ begin
   Before := DecodedSamplesBytes;
   Mapped := TFftwAnalysis.Create(Cfg(FixturesDir + 'chirp_20_8000_3s.wav', admMagnitude, 2048, 512, 1, 0), '', True);
   try
-    Ok(Format('a mapped analysis adds no decodedBytes (%d -> %d), mappedBytes %d',
+    OkMapping(Format('a mapped analysis adds no decodedBytes (%d -> %d), mappedBytes %d',
       [Before, DecodedSamplesBytes, MappedSamplesBytes]),
       (DecodedSamplesBytes = Before) and (MappedSamplesBytes > 0));
     Copy := TFftwAnalysis.Create(Cfg(FixturesDir + 'chirp_20_8000_3s.wav', admMagnitude, 2048, 512, 1, 0));
     try
-      Ok(Format('a copy analysis adds its channel (%d bytes)', [DecodedSamplesBytes - Before]),
+      OkMapping(Format('a copy analysis adds its channel (%d bytes)', [DecodedSamplesBytes - Before]),
         DecodedSamplesBytes - Before = Copy.SampleCount * SizeOf(Single));
     finally
       Copy.Free;
@@ -687,7 +710,7 @@ begin
     try
       Sole.PatchSamples(Chunk1, 10000, PatchSamplesKey('s2', CH));
       Grown := DecodedSamplesBytes - Before;
-      Ok(Format('sole holder: still mapped, private memory +%d bytes (the patch: 4000 x 4 = 16000)', [Grown]),
+      OkMapping(Format('sole holder: still mapped, private memory +%d bytes (the patch: 4000 x 4 = 16000)', [Grown]),
         Sole.IsMapped and (Grown = 4000 * 4));
       N := SpectrumDiff(Sole, Truth1);
       Ok(Format('sole holder: spectrum = full open of the patched WAV (%d differ)', [N]), N = 0);
@@ -703,7 +726,7 @@ begin
     try
       A.PatchSamples(Chunk1, 10000, PatchSamplesKey('t2', CH));
       Grown := DecodedSamplesBytes - Before;
-      Ok(Format('shared: +%d bytes (the patch only), one mapping (%d)', [Grown, WavMapCount]),
+      OkMapping(Format('shared: +%d bytes (the patch only), one mapping (%d)', [Grown, WavMapCount]),
         (Grown = 4000 * 4) and (WavMapCount = 1) and A.IsMapped);
       N := SpectrumDiff(A, Truth1);
       Ok(Format('shared: the patched analysis = full open of the patched WAV (%d differ)', [N]), N = 0);
@@ -716,7 +739,7 @@ begin
       B.PatchSamples(Chunk1, 10000, PatchSamplesKey('t2', CH));
       Grown := DecodedSamplesBytes - Before;
       Ok(Format('same version: B joins A''s overlay (+%d bytes, keys %s = %s)', [Grown, B.SamplesKey, A.SamplesKey]),
-        (Grown = 4000 * 4) and (B.SamplesKey = A.SamplesKey));
+        ((Grown = 4000 * 4) or not WAV_MAP_AVAILABLE) and (B.SamplesKey = A.SamplesKey));
       N := SpectrumDiff(B, Truth1);
       Ok(Format('same version: B = full open of the patched WAV (%d differ)', [N]), N = 0);
       N := SpectrumDiff(Old, Fresh);
@@ -726,7 +749,7 @@ begin
         merged stretch 10000..15500; B keeps the first version. }
       A.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
       Grown := DecodedSamplesBytes - Before;
-      Ok(Format('second patch: +%d bytes (B''s overlay 16000 + A''s merged 5500 x 4 = 22000)', [Grown]),
+      OkMapping(Format('second patch: +%d bytes (B''s overlay 16000 + A''s merged 5500 x 4 = 22000)', [Grown]),
         Grown = 16000 + 22000);
       N := SpectrumDiff(A, Truth2);
       Ok(Format('second patch: A = full open of the twice-patched WAV (%d differ)', [N]), N = 0);
@@ -734,12 +757,12 @@ begin
       Ok(Format('second patch: B still the first version (%d differ)', [N]), N = 0);
       B.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
       Grown := DecodedSamplesBytes - Before;
-      Ok(Format('second patch: B joins, the first version''s overlay is freed (+%d bytes)', [Grown]), Grown = 22000);
+      OkMapping(Format('second patch: B joins, the first version''s overlay is freed (+%d bytes)', [Grown]), Grown = 22000);
       { case 1: the same patch again, in place — the same bytes }
       B.PatchSamples(Chunk2, 12500, PatchSamplesKey('t3', CH));
       N := SpectrumDiff(B, Truth2) + SpectrumDiff(A, Truth2);
       Ok(Format('in place again: A and B = the twice-patched WAV (%d differ), +%d bytes', [N, DecodedSamplesBytes - Before]),
-        (N = 0) and (DecodedSamplesBytes - Before = 22000));
+        (N = 0) and ((DecodedSamplesBytes - Before = 22000) or not WAV_MAP_AVAILABLE));
     finally
       Old.Free;
       B.Free;
@@ -1042,6 +1065,8 @@ begin
   try
     Table := Int64(R.FrameCount) * R.SpectrumSize * SizeOf(Single);
     Grown := Int64(GetHeapStatus.TotalAllocated) - Int64(Heap);
+    if not WAV_MAP_AVAILABLE then
+      Dec(Grown, R.SampleCount * SizeOf(Single)); { the private copy }
     Ok(Format('an open reassignment analysis allocates one table (%d of %d bytes)', [Grown, Table]),
       (Grown >= Table) and (Grown < Table + Table div 4));
     SetLength(Values, R.SpectrumSize);
@@ -1066,7 +1091,8 @@ begin
     end;
     Ok('a patch is refused as before: ' + Message,
       Message = 'patch-analysis: this analysis keeps no samples (eager mode)');
-    Ok('and it stays a reassignment analysis on the mapped file', (not R.IsLazy) and R.IsMapped and (WavMapCount = 1));
+    Ok('and it stays a reassignment analysis on the mapped file', (not R.IsLazy) and
+      (R.IsMapped = WAV_MAP_AVAILABLE) and (WavMapCount = Ord(WAV_MAP_AVAILABLE)));
   finally
     R.Free;
   end;
@@ -1436,6 +1462,8 @@ var
   Start: Int64;
 begin
   WriteLn('-- overlay model --');
+  if not HasMapping('the overlay model') then
+    Exit;
   S := Spec(1, 1, 16);
   D := Pcm16Payload(FRAMES, 1, 13);
   P := TempDir + 'overlay_base.wav';
@@ -1542,6 +1570,8 @@ var
   N, I: Integer;
 begin
   WriteLn('-- large WAV: ', APath, ' --');
+  if not HasMapping('the large WAV') then
+    Exit;
   WavOpen(APath, F, Info);
   CloseFile(F);
   SetLength(Buf, CHUNK);
@@ -1621,6 +1651,8 @@ begin
     end;
   end;
   RemoveTempDir;
+  if Skipped > 0 then
+    WriteLn('skipped, no memory map: ', Skipped);
   WriteLn(Format('wav-map tests: %d/%d passed', [Pass, Pass + Fail]));
   if Fail > 0 then
     Halt(1);

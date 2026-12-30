@@ -11,6 +11,7 @@ program SpectrumCoreStreamTests;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreFftwAnalysis,

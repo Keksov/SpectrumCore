@@ -11,6 +11,7 @@ program SpectrumCoreFftwWorkerProbe;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, Math, base64,
   fpjson, jsonparser,
   SpectrumCoreAnalysisConfig,

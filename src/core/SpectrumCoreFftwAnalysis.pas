@@ -425,7 +425,44 @@ type
     DestEac: PSingle;
     ErrorMsg: string;
     procedure Execute; override;
+{$IFDEF UNIX}
+    constructor Create(ACreateSuspended: Boolean);
+    destructor Destroy; override;
+  protected
+    Done: PRTLEvent;
+    procedure DoTerminate; override;
+{$ENDIF}
   end;
+
+{$IFDEF UNIX}
+{ Called from the main thread, the RTL's WaitFor (the destructor calls it too) looks at the thread once in 100 ms there:
+  a computation of 5 ms would answer in 100. So the threads tell themselves when they are through, and what is left is the
+  few instructions of the RTL between that and Finished. }
+procedure AwaitFinished(AThread: TThread);
+begin
+  while not AThread.Finished do
+    ThreadSwitch;
+end;
+
+constructor TStftFrameWorker.Create(ACreateSuspended: Boolean);
+begin
+  Done := RTLEventCreate;
+  inherited Create(ACreateSuspended);
+end;
+
+destructor TStftFrameWorker.Destroy;
+begin
+  inherited Destroy;
+  if Done <> nil then
+    RTLEventDestroy(Done);
+end;
+
+procedure TStftFrameWorker.DoTerminate;
+begin
+  inherited DoTerminate;
+  RTLEventSetEvent(Done);
+end;
+{$ENDIF}
 
 procedure TStftFrameWorker.Execute;
 var
@@ -576,6 +613,10 @@ begin
       Workers[I].Start;
     for I := 0 to NumThreads - 1 do
     begin
+{$IFDEF UNIX}
+      RTLEventWaitFor(Workers[I].Done);
+      AwaitFinished(Workers[I]);
+{$ENDIF}
       Workers[I].WaitFor;
       if (Err = '') and (Workers[I].ErrorMsg <> '') then
         Err := Workers[I].ErrorMsg;
@@ -1015,6 +1056,10 @@ begin
   FQuit := True;
   if FGo <> nil then
     RTLEventSetEvent(FGo);
+{$IFDEF UNIX}
+  if Handle <> TThreadID(0) then { a thread that could not be created never finishes }
+    AwaitFinished(Self);
+{$ENDIF}
   inherited Destroy;  { waits for Execute }
   if FGo <> nil then
     RTLEventDestroy(FGo);

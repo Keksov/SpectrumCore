@@ -10,7 +10,9 @@ program SpectrumCoreFftTests;
   Dependency-free: only SpectrumCoreFft + RTL (no FFTW/AVTX). Exit code != 0 on any failure.
 }
 {$mode objfpc}{$H+}
-uses SysUtils, Math, SpectrumCoreFft;
+uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
+  SysUtils, Math, SpectrumCoreFft;
 
 const
   CLEAN = 0.001; // non-signal bins must be < 0.1% of the true peak

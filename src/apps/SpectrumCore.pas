@@ -16,6 +16,7 @@ program SpectrumCore;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, Math,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreWavReader,

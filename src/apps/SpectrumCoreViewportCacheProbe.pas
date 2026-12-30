@@ -4,6 +4,7 @@ program SpectrumCoreViewportCacheProbe;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils,
   SpectrumCoreAnalysisConfig,
   SpectrumCoreViewportCache;

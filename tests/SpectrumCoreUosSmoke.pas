@@ -12,6 +12,7 @@ program SpectrumCoreUosSmoke;
 {$apptype console}
 
 uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   SysUtils, ctypes, uos_libsndfile;
 
 var
@@ -27,7 +28,7 @@ begin
     Halt(2);
   end;
   Path := ParamStr(1);
-  if ParamCount >= 2 then Dll := ParamStr(2) else Dll := 'LibSndFile-64.dll';
+  if ParamCount >= 2 then Dll := ParamStr(2) else Dll := {$IFDEF MSWINDOWS}'LibSndFile-64.dll'{$ELSE}libsf{$ENDIF};
 
   if not sf_Load(Dll) then
   begin
