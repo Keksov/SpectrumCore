@@ -44,7 +44,8 @@ build_x64.bat
 Other builds + the acceptance harness live in `scripts/` (e.g.
 `scripts\build_fftw_worker_probe_x64.bat`, `scripts\run-parity-tests.ps1 -Suite all`).
 Reclaim build caches with `scripts\clean.ps1` (dry-run; `-Force` to delete).
-Requires FPC at `../VendorsCore/fpc/fpc-main` (see VendorsCore/fpc/README.md).
+Requires FPC at `../VendorsCore/fpc/fpc-main` (see VendorsCore/fpc/README.md). The worker is built by
+`scripts/build-spectrum.ts`, the `.bat` only starts it: with the Bun of the KKMindWave workspace, else with the `bun` of PATH.
 
 On Linux x86_64 and macOS arm64 one script builds everything, FFTW (downloaded, pinned sha256) and the avtx bridge included:
 
