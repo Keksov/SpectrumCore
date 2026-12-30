@@ -28,12 +28,11 @@ patches/       AVTX + Audacity patches
 cli/           CLI product build: build_x64.bat + fpc-x64.cfg  ->  SpectrumCore.exe
 scripts/       dev/test scripts: harness (run-parity-tests.ps1), worker/stream/probe
                builds, lib build scripts, extract-*/clean, fpc-x64.cfg
-lib/           gitignored build caches only (conan b/, build/, vendor/)
-build/         gitignored outputs: win64/ (per-platform), parity/, tmp/
+lib/           gitignored build caches (conan b/, build/, vendor/) and, in git, vendor/avtx/
+build/         gitignored outputs: win64/, linux-x86_64/, macos-arm64/, parity/, tmp/
 ```
 Source moves are unit-name resolved (FPC `-Fu`), so the build scripts/configs carry the
-paths. Build outputs and caches are per-platform (`build/win64`; later
-`build/linux-x86_64`, `build/macos-arm64`) to keep the layout cross-platform-ready.
+paths. Build outputs and caches are per-platform.
 
 ## Build
 
@@ -46,6 +45,21 @@ Other builds + the acceptance harness live in `scripts/` (e.g.
 `scripts\build_fftw_worker_probe_x64.bat`, `scripts\run-parity-tests.ps1 -Suite all`).
 Reclaim build caches with `scripts\clean.ps1` (dry-run; `-Force` to delete).
 Requires FPC at `../VendorsCore/fpc/fpc-main` (see VendorsCore/fpc/README.md).
+
+On Linux x86_64 and macOS arm64 one script builds everything, FFTW (downloaded, pinned sha256) and the avtx bridge included:
+
+```sh
+bun scripts/build-spectrum.ts [--tests]     # build/<platform>/: the worker, the one-shot CLI, the test programs
+bun scripts/check-golden.ts                 # the numbers against the Windows goldens, exactly; runs on Windows too
+```
+
+It needs cmake and ninja; MP3, FLAC/OGG and Opus files need libmpg123, libsndfile and opusfile of the system at run time.
+The workspace's `./bootstrap.sh` checks for all of them. There is no memory map of WAV files there: an analysis keeps a
+private copy of its channel.
+
+## License
+
+GPL-3.0-or-later, see `LICENSE`; the parts of others are listed in `THIRD_PARTY.md`.
 
 ## Backend decision
 

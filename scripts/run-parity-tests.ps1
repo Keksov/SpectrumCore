@@ -172,7 +172,7 @@ function Invoke-LedgerSuite {
 # when -O or -d changes (F-0060, QA-I64). Returns the list of problems, empty when all is well.
 function Test-BuildFlags {
     $problems = New-Object System.Collections.Generic.List[string]
-    foreach ($rel in 'scripts/fpc-x64.cfg', 'cli/fpc-x64.cfg') {
+    foreach ($rel in 'scripts/fpc-x64.cfg', 'cli/fpc-x64.cfg', 'scripts/fpc-linux-x86_64.cfg', 'scripts/fpc-macos-arm64.cfg') {
         $flags = @(Get-Content -LiteralPath (Join-Path $RepoRoot $rel) | ForEach-Object { $_.Trim() } |
             Where-Object { $_ -cmatch '^-(O|B$)' })
         $levels = @($flags | Where-Object { $_ -cmatch '^-O' })
