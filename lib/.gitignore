@@ -1,3 +1,6 @@
 build/
-vendor/
+# The sources of FFTW, FFmpeg and Audacity stay out of git (build-spectrum.ts downloads FFTW); the avtx subset is ours to keep.
+!vendor/
+vendor/*
+!vendor/avtx/
 b/

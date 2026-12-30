@@ -1,0 +1,3 @@
+# patches/avtx/pristine-sha256.txt pins the bytes of these files, line endings included
+lib/vendor/avtx/** -text
+patches/avtx/** -text
