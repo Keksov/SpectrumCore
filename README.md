@@ -50,6 +50,7 @@ On Linux x86_64 and macOS arm64 one script builds everything, FFTW (downloaded, 
 
 ```sh
 bun scripts/build-spectrum.ts [--tests]     # build/<platform>/: the worker, the one-shot CLI, the test programs
+bun scripts/run-tests.ts                    # Linux and macOS: builds and runs the test programs and check-golden
 bun scripts/check-golden.ts                 # the numbers against the Windows goldens, exactly; runs on Windows too
 ```
 
