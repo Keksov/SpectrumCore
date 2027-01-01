@@ -12,6 +12,7 @@ so the whole is too.
 | Reference sources of the ports | `spec/au3-reference/` | Audacity 3.7.8, verbatim, not compiled; hashes in its `MANIFEST.json` | GPL-2.0-or-later, the default of Audacity's source files (Audacity as a whole: GPL-3.0) |
 | Pascal ports of Audacity algorithms (scales, pitch EAC, window functions) | `src/core/` | the files above, named in the units | GPL-2.0-or-later |
 | `SpectrumCoreFft.pas` | `src/core/` | `RealFFTf.cpp` of Philip VanBaren (Audacity), converted by Andrew Haines, taken from uos | GPL-2.0-or-later |
+| Window functions and intensity scales | `src/core/SpectrumCoreAnalysisConfig.pas` | ported from `libavfilter/window_func.h` and `avf_showspectrum.c` of FFmpeg, Copyright (c) 2012-2013 Clément Bœsch, 2013 Rudolf Polzer, 2015 Paul B Mahol | LGPL-2.1-or-later |
 | Decoder bindings | `src/bindings/uos/*.pas` | uos by Fred van Stappen, <https://github.com/fredvs/uos>; hashes in `MANIFEST.json` | modified LGPL |
 | `LibSndFile-64.dll` | `src/bindings/uos/win64/` | libsndfile, <https://libsndfile.github.io/libsndfile/> | LGPL-2.1-or-later |
 | `LibMpg123-64.dll` | same | mpg123, <https://www.mpg123.de> | LGPL-2.1 |
